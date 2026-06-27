@@ -1,14 +1,112 @@
 """Stage C — offline binocular replication + normative trace.
 
-Parse the offline EyeLink (21 subjects x 4 runs, HV13-calibrated), align to the movie
-file, and build the per-movie normative "where people look" trace ``C̄`` (the Stage-A
+Parse the offline EyeLink (21 subjects x 4 runs, HV13-calibrated, binocular), align to the
+movie file, and build the per-movie normative "where people look" trace ``C̄`` (the Stage-A
 ``corr_to_normative`` target + a Stage-D stimulus prior). Also proves HCP<->offline
 movie-version alignment via the repeated-validation-clip lag test. See docs/PLAN.md Stage C.
+
+The offline rig has measured geometry (1920x1080, distance 165 cm => the tangent dva
+model), so unlike HCP its ``pix2dva`` is fully physical. Cleaning reuses the cohort-
+agnostic :func:`hcpet.quality.clean_dva_trace` (same biomechanical flicker handling as
+Stage A), so the two direct-eyetracking datasets are processed identically.
 """
 
+import re
+from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 import polars as pl
+import structlog
+
+from hcpet.errors import AlignmentError, HcpetError, InsufficientDataError
+from hcpet.geometry import ScreenGeometry
+from hcpet.io import read_asc
+from hcpet.quality import FlickerParams, clean_dva_trace
+
+log = structlog.get_logger()
+
+_OFFLINE_GEOMETRY_YAML = (
+    Path(__file__).resolve().parents[2] / "configs" / "geometry" / "offline.yaml"
+)
+# the exptools2 movie onset: trial-1, phase-1 (after the 24 s start fixation)
+_MOVIE_ONSET_RE = re.compile(r"^MSG\s+(\d+)\s+start_type-stim_trial-1_phase-1\b")
+_MOVIE_FILE_RE = re.compile(r"(7T_MOVIE\d_[A-Z]+\d)", re.IGNORECASE)
+
+
+def offline_geometry() -> ScreenGeometry:
+    """The offline rig screen geometry (physical/tangent model, ~81 px/deg)."""
+    return ScreenGeometry.from_yaml(_OFFLINE_GEOMETRY_YAML)
+
+
+def _blink_intervals(events: pl.DataFrame) -> list[tuple[float, float]]:
+    """Extract ``(onset_ms, offset_ms)`` pairs for EyeLink blink events."""
+    if events.is_empty() or "name" not in events.columns:
+        return []
+    blinks = events.filter(pl.col("name").str.contains("blink"))
+    return list(zip(blinks["onset"].to_list(), blinks["offset"].to_list(), strict=False))
+
+
+def movie_onset_ms(asc_path: Path) -> float:
+    """EyeLink-clock time (ms) of the movie onset (``start_type-stim_trial-1_phase-1``).
+
+    Raises
+    ------
+    AlignmentError
+        If the movie-onset marker is absent.
+    """
+    asc_path = Path(asc_path)
+    with asc_path.open("r", errors="replace") as fh:
+        for line in fh:
+            if (m := _MOVIE_ONSET_RE.match(line)) is not None:
+                return float(m.group(1))
+    raise AlignmentError(f"no movie-onset marker (trial-1 phase-1) in {asc_path}")
+
+
+def movie_for_run(events_tsv: Path) -> str | None:
+    """Read which HCP movie a run showed from its exptools2 ``_events.tsv`` ``movie_file``.
+
+    The offline run index does *not* trivially map to MOVIE{N} (e.g. ``run-1`` showed
+    ``7T_MOVIE2_HO1``), so the mapping is read from the data rather than assumed
+    (docs/PLAN.md Stage C). Returns the movie key (e.g. ``"7T_MOVIE2_HO1"``) or ``None``.
+    """
+    events_tsv = Path(events_tsv)
+    if not events_tsv.is_file():
+        return None
+    try:
+        df = pl.read_csv(events_tsv, separator="\t", infer_schema_length=2000)
+    except (OSError, pl.exceptions.PolarsError):
+        return None
+    if "movie_file" not in df.columns:
+        return None
+    for val in df["movie_file"].drop_nulls().to_list():
+        if (m := _MOVIE_FILE_RE.search(str(val))) is not None:
+            return m.group(1).upper()
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class OfflineRun:
+    """A cleaned offline run on the movie-second clock.
+
+    Attributes
+    ----------
+    trace : polars.DataFrame
+        Per-sample: ``time_ms``, ``time_s`` (0 at movie onset), ``gaze_x_dva``,
+        ``gaze_y_dva``, ``is_blink``, ``is_flicker``, ``is_interpolated``, ``valid``.
+    eye : str
+        Which eye policy produced it (``left``/``right``/``cyclopean``).
+    onset_ms : float
+        Movie-onset EyeLink time.
+    valid_fraction : float
+    flicker_fraction : float
+    """
+
+    trace: pl.DataFrame
+    eye: str
+    onset_ms: float
+    valid_fraction: float
+    flicker_fraction: float
 
 
 def salvage_truncated_run(edf_tmp: Path, out_asc: Path) -> Path:
@@ -23,45 +121,224 @@ def salvage_truncated_run(edf_tmp: Path, out_asc: Path) -> Path:
     raise NotImplementedError("Stage C salvage — see docs/PLAN.md Stage C.")
 
 
-def parse_offline(asc_path: Path):
-    """Parse one offline (binocular) ``.asc`` and align to the movie file.
+def parse_offline(
+    asc_path: Path,
+    *,
+    eye: str = "left",
+    movie_duration_s: float | None = None,
+    geometry: ScreenGeometry | None = None,
+    flicker: FlickerParams | None = None,
+) -> OfflineRun:
+    """Parse one offline (binocular) ``.asc``, clean it, and align to the movie file.
 
-    Notes
-    -----
-    Stub. TODO(tknapen, 2026-06): pymovements+hedfpy; eye policy = better eye or
-    cyclopean mean (record which); align via ``start_type-stim_..._phase-1`` onset; trim
-    the 24 s pre/post fixation; px->dva with the *offline* geometry.
+    Pipeline: pick the eye policy (``left`` — the calibrated active eye — / ``right`` /
+    ``cyclopean`` mean) -> ``pix2dva`` with the offline geometry -> the shared
+    :func:`hcpet.quality.clean_dva_trace` (blink/loss/flicker) -> reference ``time_s`` to
+    the movie onset (``start_type-stim_trial-1_phase-1``) and clip to the movie window.
+
+    Parameters
+    ----------
+    asc_path : Path
+        The offline ``.asc``.
+    eye : {"left", "right", "cyclopean"}
+        Eye policy (record which was used). ``left`` is the calibrated active eye.
+    movie_duration_s : float, optional
+        If given, samples are clipped to ``[0, movie_duration_s)`` after onset.
+    geometry, flicker
+        Overrides (default: offline geometry / default flicker params).
+
+    Returns
+    -------
+    OfflineRun
+
+    Raises
+    ------
+    HcpetError
+        On an unknown eye policy.
+    AlignmentError
+        If the movie-onset marker is missing.
     """
-    raise NotImplementedError("Stage C offline parse — see docs/PLAN.md Stage C.")
+    if eye not in ("left", "right", "cyclopean"):
+        raise HcpetError(f"unknown eye policy: {eye!r}")
+    asc_path = Path(asc_path)
+    onset = movie_onset_ms(asc_path)
+    rec = read_asc(asc_path)
+    s = rec.samples
+    geom = geometry or offline_geometry()
+
+    xl = s["x_px"].to_numpy().astype(np.float64)
+    yl = s["y_px"].to_numpy().astype(np.float64)
+    if eye == "left":
+        x_px, y_px = xl, yl
+    else:
+        xr = s["x_px_right"].to_numpy().astype(np.float64)
+        yr = s["y_px_right"].to_numpy().astype(np.float64)
+        if eye == "right":
+            x_px, y_px = xr, yr
+        else:  # cyclopean: average the eyes (NaN where either is missing)
+            x_px, y_px = (xl + xr) / 2.0, (yl + yr) / 2.0
+
+    time_ms = s["time_ms"].to_numpy().astype(np.float64)
+    x_dva, y_dva = geom.pix2dva(x_px, y_px)
+    cleaned = clean_dva_trace(
+        x_dva,
+        y_dva,
+        time_ms=time_ms,
+        sampling_rate_hz=geom.sampling_rate_hz,
+        blink_intervals=_blink_intervals(rec.events),
+        flicker=flicker,
+    )
+    trace = pl.DataFrame(
+        {
+            "time_ms": time_ms,
+            "time_s": (time_ms - onset) / 1000.0,
+            "gaze_x_dva": cleaned.x_dva,
+            "gaze_y_dva": cleaned.y_dva,
+            "is_blink": cleaned.is_blink,
+            "is_flicker": cleaned.is_flicker,
+            "is_interpolated": cleaned.is_interpolated,
+            "valid": cleaned.valid,
+        }
+    ).filter(pl.col("time_s") >= 0.0)
+    if movie_duration_s is not None:
+        trace = trace.filter(pl.col("time_s") < movie_duration_s)
+    return OfflineRun(
+        trace=trace,
+        eye=eye,
+        onset_ms=onset,
+        valid_fraction=float(trace["valid"].to_numpy().mean()) if trace.height else 0.0,
+        flicker_fraction=float(trace["is_flicker"].to_numpy().mean()) if trace.height else 0.0,
+    )
+
+
+def to_second_grid(trace: pl.DataFrame, n_seconds: int) -> pl.DataFrame:
+    """Resample a cleaned offline trace onto the 1 Hz movie-second grid (matches the TR grid).
+
+    Per second: median valid gaze x/y (dva), valid fraction. One row per second in
+    ``[0, n_seconds)``.
+    """
+    binned = (
+        trace.filter(pl.col("time_s") >= 0)
+        .with_columns(pl.col("time_s").floor().cast(pl.Int64).alias("tr"))
+        .group_by("tr")
+        .agg(
+            pl.col("gaze_x_dva").filter(pl.col("valid")).median().alias("gaze_x_dva"),
+            pl.col("gaze_y_dva").filter(pl.col("valid")).median().alias("gaze_y_dva"),
+            pl.col("valid").mean().alias("valid_fraction"),
+        )
+    )
+    grid = pl.DataFrame({"tr": list(range(n_seconds))}, schema={"tr": pl.Int64})
+    return (
+        grid.join(binned, on="tr", how="left")
+        .with_columns(
+            pl.col("tr").cast(pl.Float64).alias("time_s"),
+            pl.col("valid_fraction").fill_null(0.0),
+        )
+        .sort("tr")
+    )
 
 
 def build_normative(traces: list[pl.DataFrame], movie: str) -> pl.DataFrame:
-    """Build the per-movie normative trace ``C̄`` + inter-subject dispersion.
+    """Build the per-movie normative trace ``C̄`` (robust group median) + dispersion.
 
-    Notes
-    -----
-    Stub. TODO(tknapen, 2026-06): robust group median across subjects on the 1 Hz movie
-    grid, at native + TR resolution.
+    Parameters
+    ----------
+    traces : list of polars.DataFrame
+        Per-subject 1 Hz grids (from :func:`to_second_grid`) for the same movie.
+    movie : str
+        Movie key (stored in the result for provenance).
+
+    Returns
+    -------
+    polars.DataFrame
+        ``tr``, ``time_s``, ``gaze_x_dva``/``gaze_y_dva`` (median across subjects),
+        ``dispersion_x``/``dispersion_y`` (MAD across subjects), ``n_subjects`` (valid per
+        TR), ``movie``.
+
+    Raises
+    ------
+    InsufficientDataError
+        If fewer than two traces are supplied.
     """
-    raise NotImplementedError("Stage C normative trace — see docs/PLAN.md Stage C.")
+    if len(traces) < 2:
+        raise InsufficientDataError(f"need >=2 subject traces to build C-bar for {movie}")
+    n = min(t.height for t in traces)
+    xs = np.vstack([t["gaze_x_dva"].to_numpy()[:n] for t in traces])
+    ys = np.vstack([t["gaze_y_dva"].to_numpy()[:n] for t in traces])
+    with np.errstate(invalid="ignore"):
+        med_x = np.nanmedian(xs, axis=0)
+        med_y = np.nanmedian(ys, axis=0)
+        mad_x = np.nanmedian(np.abs(xs - med_x), axis=0)
+        mad_y = np.nanmedian(np.abs(ys - med_y), axis=0)
+    n_subj = np.sum(np.isfinite(xs), axis=0)
+    return pl.DataFrame(
+        {
+            "tr": list(range(n)),
+            "time_s": [float(i) for i in range(n)],
+            "gaze_x_dva": med_x,
+            "gaze_y_dva": med_y,
+            "dispersion_x": mad_x,
+            "dispersion_y": mad_y,
+            "n_subjects": n_subj,
+            "movie": [movie] * n,
+        }
+    )
 
 
 def stimulus_drivenness_ceiling(traces: list[pl.DataFrame]) -> dict[str, float]:
-    """Compute the C-vs-C̄ leave-one-subject-out ceiling for cross-method metrics.
+    """Leave-one-subject-out C-vs-C̄ ceiling (the reference for every X-vs-C̄ metric).
 
-    Notes
-    -----
-    Stub. TODO(tknapen, 2026-06): every X-vs-C̄ number is reported relative to this.
+    For each subject, correlate their 1 Hz trace against the group median of the *others*
+    (x and y separately); return the mean across subjects. This is the best a per-subject
+    trace can do against the normative, so cross-method numbers are reported relative to it.
+
+    Raises
+    ------
+    InsufficientDataError
+        If fewer than three traces are supplied.
     """
-    raise NotImplementedError("Stage C ceiling — see docs/PLAN.md Stage C.")
+    if len(traces) < 3:
+        raise InsufficientDataError("need >=3 subject traces for a leave-one-out ceiling")
+    n = min(t.height for t in traces)
+    xs = np.vstack([t["gaze_x_dva"].to_numpy()[:n] for t in traces])
+    ys = np.vstack([t["gaze_y_dva"].to_numpy()[:n] for t in traces])
+    r_x: list[float] = []
+    r_y: list[float] = []
+    for i in range(len(traces)):
+        others = np.arange(len(traces)) != i
+        for arr, acc in ((xs, r_x), (ys, r_y)):
+            with np.errstate(invalid="ignore"):
+                ref = np.nanmedian(arr[others], axis=0)
+            ok = np.isfinite(arr[i]) & np.isfinite(ref)
+            if ok.sum() > 2:
+                acc.append(float(np.corrcoef(arr[i][ok], ref[ok])[0, 1]))
+    return {
+        "ceiling_r_x": float(np.mean(r_x)) if r_x else float("nan"),
+        "ceiling_r_y": float(np.mean(r_y)) if r_y else float("nan"),
+    }
 
 
-def alignment_lag_test(a_plus: pl.DataFrame, normative: pl.DataFrame) -> int:
-    """Validation-clip lag test gating all cross-cohort metrics (peak at lag 0, +/-1 TR).
+def alignment_lag_test(
+    a_plus: pl.DataFrame, normative: pl.DataFrame, *, max_lag_tr: int = 10
+) -> int:
+    """Validation-clip lag test gating cross-cohort metrics (peak at lag 0, +/-1 TR).
 
-    Notes
-    -----
-    Stub. TODO(tknapen, 2026-06): cross-correlate A+ vs C̄ on the validation clip; raise
-    :class:`hcpet.errors.AlignmentError` if the peak lag exceeds +/-1 TR.
+    Cross-correlates the A+ (HCP) 1 Hz gaze against the offline C̄ over ``+/- max_lag_tr``
+    and returns the lag (in TRs) of peak correlation. Stage-C driver asserts ``|lag| <= 1``.
     """
-    raise NotImplementedError("Stage C alignment test — see docs/PLAN.md Stage C/R4.")
+    a = a_plus["gaze_x_dva"].to_numpy()
+    b = normative["gaze_x_dva"].to_numpy()
+    n = min(a.size, b.size)
+    a, b = a[:n], b[:n]
+    best_lag, best_r = 0, -np.inf
+    for lag in range(-max_lag_tr, max_lag_tr + 1):
+        if lag < 0:
+            aa, bb = a[-lag:], b[: n + lag]
+        else:
+            aa, bb = a[: n - lag], b[lag:]
+        ok = np.isfinite(aa) & np.isfinite(bb)
+        if ok.sum() > 2:
+            r = float(np.corrcoef(aa[ok], bb[ok])[0, 1])
+            if r > best_r:
+                best_r, best_lag = r, lag
+    return best_lag

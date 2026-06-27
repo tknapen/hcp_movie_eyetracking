@@ -56,11 +56,40 @@ def test_deepmreye_label_roundtrip(hcp_geometry_filled):
     np.testing.assert_allclose(y_back, y_px, atol=1e-6)
 
 
-def test_unknown_hcp_geometry_raises():
-    """The committed HCP geometry has unknown physical size -> conversion must raise."""
+def test_hcp_angular_geometry_is_48_px_per_deg():
+    """The committed HCP geometry uses the 16-deg-tall angular model (48 px/deg)."""
     hcp = ScreenGeometry.from_yaml(REPO_ROOT / "configs" / "geometry" / "hcp.yaml")
-    with pytest.raises(GeometryError, match="unknown physical geometry"):
-        hcp.pix2dva(np.array([512.0]), np.array([384.0]))
+    # 768 px / 16 deg = 48 px/deg, square pixels.
+    np.testing.assert_allclose(hcp.px_per_deg_at_center(), 48.0, rtol=1e-9)
+    # screen centre -> origin
+    cx, cy = hcp.width_px / 2, hcp.height_px / 2
+    x_dva, y_dva = hcp.pix2dva(np.array([cx]), np.array([cy]))
+    np.testing.assert_allclose([x_dva[0], y_dva[0]], [0.0, 0.0], atol=1e-9)
+    # top edge subtends +8 deg (half of 16); +y is up
+    _, y_top = hcp.pix2dva(np.array([cx]), np.array([0.0]))
+    np.testing.assert_allclose(y_top, [8.0], atol=1e-9)
+    # right edge subtends + (16 * 1024/768)/2 deg
+    half_w_deg = 0.5 * 16.0 * hcp.width_px / hcp.height_px
+    x_right, _ = hcp.pix2dva(np.array([float(hcp.width_px)]), np.array([cy]))
+    np.testing.assert_allclose(x_right, [half_w_deg], atol=1e-9)
+
+
+def test_hcp_angular_geometry_roundtrips():
+    """px -> dva -> px is identity for the committed HCP angular geometry."""
+    hcp = ScreenGeometry.from_yaml(REPO_ROOT / "configs" / "geometry" / "hcp.yaml")
+    rng = np.random.default_rng(2)
+    x_px = rng.uniform(0, hcp.width_px, size=200)
+    y_px = rng.uniform(0, hcp.height_px, size=200)
+    x_back, y_back = hcp.dva2pix(*hcp.pix2dva(x_px, y_px))
+    np.testing.assert_allclose(x_back, x_px, rtol=1e-9, atol=1e-9)
+    np.testing.assert_allclose(y_back, y_px, rtol=1e-9, atol=1e-9)
+
+
+def test_geometry_with_no_model_raises():
+    """A screen with neither physical nor angular geometry must raise on conversion."""
+    bare = ScreenGeometry(name="bare", width_px=1024, height_px=768)
+    with pytest.raises(GeometryError, match="neither physical"):
+        bare.pix2dva(np.array([512.0]), np.array([384.0]))
 
 
 def test_offline_yaml_loads_and_converts():

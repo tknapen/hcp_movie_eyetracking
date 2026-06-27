@@ -23,5 +23,18 @@ blink_pad_ms_before: 100
 blink_pad_ms_after: 150
 interp_max_gap_ms: 250
 
+# Biomechanical-plausibility flicker detection (src/hcpet/quality.py).
+# fMRI EyeLink emits "valid" samples that flicker with impossible dynamics; worse on the
+# vertical axis. Thresholds are in dva units; vertical_factor (<1) tightens every
+# threshold on y. See docs/PLAN.md Stage A "Clean".
+flicker:
+  max_velocity_deg_s: 1000.0           # saccadic peak-velocity ceiling
+  max_acceleration_deg_s2: 100000.0    # saccadic peak-acceleration ceiling
+  window_ms: 50.0
+  min_oscillation_velocity_deg_s: 50.0 # window must move fast (rejects slow drift)
+  max_oscillation_straightness: 0.5    # ...and double back on itself (rejects saccades)
+  vertical_factor: 0.6                 # stricter on the (worse) vertical axis
+  pad_ms: 20.0
+
 # deepMReye training pool floor; below this, descope to pretrained-only B.
 min_training_subjects: 15

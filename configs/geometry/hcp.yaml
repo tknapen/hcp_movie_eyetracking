@@ -1,9 +1,14 @@
 # HCP 7T in-scanner screen geometry.
 #
-# !! BLOCKING TODO(tknapen, 2026-06): width_cm / height_cm / distance_cm are
-#    UNKNOWN and must be filled from the HCP 7T reference manual before any HCP
-#    dva conversion or deepMReye label production. Until then, code that needs
-#    HCP dva raises a clear error (see src/hcpet/geometry.py).
+# The HCP 7T projector's physical size/distance are not published, so we use an
+# ANGULAR working assumption (authorized by tknapen, 2026-06-27): the projected
+# display subtends 16 deg vertically over the 768-px height, i.e. a constant
+# 48 px/deg with square pixels. width_deg is then 16 * 1024/768 = 21.33 deg.
+# This drives the linear angular pix<->dva model in src/hcpet/geometry.py.
+#
+# TODO(tknapen, 2026-06): replace height_deg with the measured projector geometry
+#   (distance/size from the HCP 7T reference manual) if/when available; switching to
+#   width_cm/height_cm/distance_cm transparently selects the tangent model instead.
 #
 # DISPLAY_COORDS is read per-file from each .asc header (the example was 1024x768),
 # so width_px/height_px here are only defaults / sanity bounds. Most HCP scans are
@@ -11,8 +16,10 @@
 name: hcp
 width_px: 1024          # default; overridden by each file's DISPLAY_COORDS
 height_px: 768
-width_cm: null          # FILL IN
-height_cm: null         # FILL IN
-distance_cm: null       # FILL IN
+height_deg: 16.0        # working assumption => 48 px/deg, square pixels
+# width_deg: null       # derived from square pixels (16 * 1024/768 = 21.33 deg)
+width_cm: null          # unknown (would select the tangent model if filled)
+height_cm: null         # unknown
+distance_cm: null       # unknown
 sampling_rate_hz: 1000
 binocular: false        # usually monocular; auto-detect from the SAMPLES header

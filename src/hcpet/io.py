@@ -10,7 +10,9 @@ import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+import polars as pl
 import structlog
 
 from hcpet.errors import HcpetError
@@ -124,13 +126,90 @@ def edf_to_asc(edf_path: Path, asc_path: Path, *, flags: tuple[str, ...] = ("-y"
     return asc_path
 
 
-def read_asc(path: Path):
-    """Parse an ``.asc`` into samples + events via pymovements.
+@dataclass(frozen=True, slots=True)
+class AscRecording:
+    """A parsed EyeLink ``.asc``: tidy samples + events + the detected header.
+
+    Attributes
+    ----------
+    samples : polars.DataFrame
+        One row per sample. Columns: ``time_ms`` (int), ``x_px``/``y_px`` (float, top-
+        left origin, +y down; ``NaN`` when the eye was lost), ``pupil`` (float), plus any
+        message-pattern columns requested (e.g. ``tr`` from ``TRIALID``, forward-filled to
+        the current value and ``null`` before the first marker).
+    events : polars.DataFrame
+        EyeLink events (``name`` in ``{fixation,saccade,blink}_eyelink``, ``eye``,
+        ``onset``/``offset`` in ms, ``duration``). Empty frame if none.
+    header : AscHeader
+        Display coords / eye config / sample rate from :func:`detect_asc_header`.
+    """
+
+    samples: pl.DataFrame
+    events: pl.DataFrame
+    header: "AscHeader"
+
+
+def read_asc(
+    path: Path,
+    *,
+    patterns: list[dict[str, Any]] | None = None,
+    trialid: bool = False,
+) -> AscRecording:
+    """Parse an ``.asc`` into tidy samples + events via pymovements.
+
+    Parameters
+    ----------
+    path : Path
+        The ``.asc`` file.
+    patterns : list of dict, optional
+        Extra ``pymovements`` message patterns to lift into sample columns (e.g. the
+        offline ``start_type-stim_...`` onset). Each is ``{"pattern": <regex with named
+        group>, "column": <name>}``.
+    trialid : bool
+        If ``True``, also lift the HCP ``TRIALID <n>`` marker into a ``tr`` column.
+
+    Returns
+    -------
+    AscRecording
+
+    Raises
+    ------
+    HcpetError
+        If the file does not exist or cannot be parsed.
 
     Notes
     -----
-    Stub. TODO(tknapen, 2026-06): wrap ``pymovements.gaze.from_asc(path, patterns=...)``
-    (lift ``TRIALID`` for HCP / ``start_type-...`` for offline) into a tidy
-    samples/events pair; see docs/PLAN.md Stage A/C.
+    ``pixel`` is split into ``x_px``/``y_px``; the EyeLink ``EBLINK`` events come through
+    in ``events`` (so no ``hedfpy`` is needed for blink masking). Pupil is the raw
+    EyeLink area; physiological pupil bandpass is deferred to ``hedfpy`` in the heavy env.
     """
-    raise NotImplementedError("pymovements .asc parsing — see docs/PLAN.md Stage A.")
+    path = Path(path)
+    if not path.is_file():
+        raise HcpetError(f"asc file not found: {path}")
+    import pymovements as pm  # local import: heavy, and keeps the header-only path light
+
+    pats: list[dict[str, Any] | str] = []
+    if patterns:
+        pats.extend(patterns)
+    if trialid:
+        pats.append({"pattern": r"TRIALID (?P<tr>\d+)", "column": "tr"})
+    try:
+        gaze = pm.gaze.from_asc(str(path), patterns=pats or None, events=True)
+    except Exception as exc:
+        raise HcpetError(f"pymovements failed to parse {path}: {exc}") from exc
+
+    samples = gaze.samples
+    if "pixel" in samples.columns:
+        # monocular pixel is [x, y]; binocular is [xL, yL, xR, yR]. Right-eye columns are
+        # null for monocular recordings (HCP); Stage C uses them for the offline rig.
+        samples = samples.with_columns(
+            pl.col("pixel").list.get(0, null_on_oob=True).alias("x_px"),
+            pl.col("pixel").list.get(1, null_on_oob=True).alias("y_px"),
+            pl.col("pixel").list.get(2, null_on_oob=True).alias("x_px_right"),
+            pl.col("pixel").list.get(3, null_on_oob=True).alias("y_px_right"),
+        ).drop("pixel")
+    if "time" in samples.columns:
+        samples = samples.rename({"time": "time_ms"})
+
+    events = gaze.events.frame if getattr(gaze, "events", None) is not None else pl.DataFrame()
+    return AscRecording(samples=samples, events=events, header=detect_asc_header(path))
