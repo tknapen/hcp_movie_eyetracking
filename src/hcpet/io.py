@@ -115,7 +115,7 @@ def edf_to_asc(edf_path: Path, asc_path: Path, *, flags: tuple[str, ...] = ("-y"
     """
     cmd = ["edf2asc", *flags, str(edf_path), str(asc_path)]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)  # noqa: S603
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     except FileNotFoundError as exc:
         raise HcpetError("edf2asc not found on PATH (install the SR Research Dev Kit)") from exc
     if proc.returncode != 0:

@@ -41,7 +41,7 @@ repos:
         types: [python]
       - id: marimo-check
         name: marimo check --strict
-        entry: uv run marimo check --strict notebooks/
+        entry: bash -c 'uv run marimo check --strict notebooks/*.py'
         language: system
         pass_filenames: false
         files: '^notebooks/.*\.py$'

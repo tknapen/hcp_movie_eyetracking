@@ -12,12 +12,18 @@ leave-subjects-out CV, predicted-error confidence, evaluation targets).
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import nibabel as nib
 import numpy as np
 import structlog
+from nibabel.affines import voxel_sizes
+from nibabel.filebasedimages import ImageFileError
 
 from hcpet.errors import CoverageError
+
+if TYPE_CHECKING:
+    from nibabel.spatialimages import SpatialImage
 
 log = structlog.get_logger()
 
@@ -60,17 +66,22 @@ def fov_bounding_box(nifti_path: Path) -> FovBox:
     Network-free; needs only ``nibabel``. Used as the cheap eyeball-FOV pre-filter
     before spending any deepMReye compute.
     """
-    img = nib.load(str(nifti_path))
+    img = cast("SpatialImage", nib.load(str(nifti_path)))
     affine = img.affine
     dims = img.shape[:3]
     # 8 corners of the voxel grid in voxel coords -> world coords.
     corners = np.array(
-        [[i * (dims[0] - 1), j * (dims[1] - 1), k * (dims[2] - 1), 1]
-         for i in (0, 1) for j in (0, 1) for k in (0, 1)],
+        [
+            [i * (dims[0] - 1), j * (dims[1] - 1), k * (dims[2] - 1), 1]
+            for i in (0, 1)
+            for j in (0, 1)
+            for k in (0, 1)
+        ],
         dtype=np.float64,
     )
     world = corners @ affine.T
-    voxel_mm = tuple(float(v) for v in nib.affines.voxel_sizes(affine))
+    vs = voxel_sizes(affine)
+    voxel_mm = (float(vs[0]), float(vs[1]), float(vs[2]))
     return FovBox(
         x_mm=(float(world[:, 0].min()), float(world[:, 0].max())),
         y_mm=(float(world[:, 1].min()), float(world[:, 1].max())),
@@ -96,18 +107,24 @@ def check_eyeball_fov(nifti_paths: list[Path]) -> list[tuple[Path, FovBox, bool]
     for path in nifti_paths:
         try:
             box = fov_bounding_box(path)
-        except (OSError, nib.filebasedimages.ImageFileError) as exc:
+        except (OSError, ImageFileError) as exc:
             log.warning("fov_read_failed", path=str(path), error=str(exc))
             continue
         results.append((path, box, box.likely_covers_orbits))
-        log.info("fov_check", path=path.name, covered=box.likely_covers_orbits,
-                 y_mm=box.y_mm, z_mm=box.z_mm)
+        log.info(
+            "fov_check",
+            path=path.name,
+            covered=box.likely_covers_orbits,
+            y_mm=box.y_mm,
+            z_mm=box.z_mm,
+        )
     if not results:
         raise CoverageError(f"could not read any EPI from {len(nifti_paths)} inputs")
     return results
 
 
 # --- heavy steps (deepmreye env) -------------------------------------------------
+
 
 def preprocess_run(epi_path: Path, out_dir: Path, *, use_sbref: bool = True) -> Path:
     """ANTs-coregister to the eye template, extract + pickle eyeball voxels.

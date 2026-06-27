@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.10.0"
+__generated_with = "0.23.11"
 app = marimo.App(width="medium")
 
 
@@ -15,15 +15,11 @@ def _():
 
 @app.cell
 def _(mo):
-    mo.md(
-        """
-        # Gate-0 triage
+    mo.md("""
+    # Gate-0 triage
 
-        Cheap, network-free feasibility checks to run the moment the repo is cloned on
-        the data server (see `docs/PLAN.md`, Stage 0a). Thin notebook: all logic lives in
-        `hcpet.manifest` and `hcpet.deepmreye`.
-        """
-    )
+    Cheap, network-free feasibility checks to run the moment the repo is cloned on the data server (see `docs/PLAN.md`, Stage 0a). Thin notebook: all logic lives in `hcpet.manifest` and `hcpet.deepmreye`.
+    """)
     return
 
 
@@ -31,7 +27,7 @@ def _(mo):
 def _(load_project_config):
     config = load_project_config()
     hcp_root = config.paths.hcp_raw_root
-    return config, hcp_root
+    return (hcp_root,)
 
 
 @app.cell
@@ -40,7 +36,7 @@ def _(hcp_root):
 
     summary = gate0_summary_triage(hcp_root)
     summary
-    return gate0_summary_triage, summary
+    return (summary,)
 
 
 @app.cell

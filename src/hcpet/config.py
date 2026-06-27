@@ -79,7 +79,7 @@ def load_project_config(path: Path | None = None) -> ProjectConfig:
         raise ConfigError(f"project config not found: {yaml_path}")
     try:
         raw = yaml.safe_load(yaml_path.read_text())
-    except yaml.YAMLError as exc:  # noqa: TC  (kept narrow + re-raised)
+    except yaml.YAMLError as exc:
         raise ConfigError(f"could not parse {yaml_path}: {exc}") from exc
     # `paths` is resolved from env/.env by pydantic-settings, so drop the YAML copy.
     raw.pop("paths", None)

@@ -16,11 +16,15 @@ dependencies = [
   "nibabel>=5.3",
   "pybids>=0.17",
   "nilearn>=0.10",
-  # --- eye tracking --- (floors left open: pin exact versions in the lockfile)
+  # --- eye tracking ---
   "pymovements",
-  "hedfpy",
-  # --- pRF / encoding (Stage D, aim 3) ---
-  "prfpy",
+  # NOTE: hedfpy (Stage A/C blink/pupil) and prfpy (Stage D aim 3) are lab libraries
+  # with legacy sdist builds (hedfpy needs numpy.distutils, removed on py3.12). They are
+  # NOT in the locked default env; install them in the analysis env on the server, e.g.:
+  #   uv pip install --no-build-isolation hedfpy prfpy      (with a compatible numpy), or
+  #   pixi add hedfpy prfpy
+  # Only the (not-yet-implemented) stage modules import them, so the package + tests
+  # work without them. See CLAUDE.md "EyeLink tooling".
   # --- config / validation / logging ---
   "pydantic>=2.9",
   "pydantic-settings>=2.5",
@@ -65,6 +69,13 @@ source = "uv-dynamic-versioning"
 [tool.uv-dynamic-versioning]
 pattern = "default-unprefixed"
 
+# When adding hedfpy/prfpy to the analysis env on the server, their legacy sdists need
+# numpy at build time (and an environment where numpy.distutils still exists, i.e. an
+# older numpy / Python <= 3.11). Inject the build dep and disable isolation for them:
+# [tool.uv.extra-build-dependencies]
+# hedfpy = ["numpy<2", "setuptools"]
+# prfpy = ["numpy"]
+
 # ---------------------------------------------------------------------------
 # Ruff — the only linter/formatter (lab-conventions/03-code-quality.md)
 # ---------------------------------------------------------------------------
@@ -78,7 +89,10 @@ extend-select = [
   "E", "F", "W", "I", "UP", "B", "C4", "SIM", "RET",
   "PTH", "TC", "NPY", "PD", "PERF", "FURB", "ICN", "RUF",
 ]
-ignore = ["E501", "PD901"]
+# F722 (+F821): jaxtyping uses string shape annotations like Float[A, "*batch"], which
+# pyflakes misreads as malformed forward refs. Disabling them is the jaxtyping-recommended
+# tradeoff (lab-conventions/03-code-quality.md mandates jaxtyping).
+ignore = ["E501", "F722", "F821"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101"]

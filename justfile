@@ -39,7 +39,7 @@ notebook name:
     uv run marimo edit notebooks/{{name}}.py
 
 notebook-check:
-    uv run marimo check --strict notebooks/
+    uv run marimo check --strict notebooks/*.py
 
 # --- the gate ------------------------------------------------------------
 

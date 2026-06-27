@@ -56,7 +56,7 @@ def clip_label(index: int) -> str:
 # Canonical column -> polars dtype. Native (1 kHz) traces add the event-flag columns;
 # the TR (1 Hz) trace uses the same names where present. Optional columns may be absent
 # for sources that cannot produce them (e.g. deepMReye has no pupil/events).
-CANONICAL_DTYPES: dict[str, pl.DataType] = {
+CANONICAL_DTYPES: dict[str, pl.DataType | type[pl.DataType]] = {
     "tr": pl.Int32,
     "time_s": pl.Float64,
     "gaze_x_dva": pl.Float64,
@@ -67,7 +67,7 @@ CANONICAL_DTYPES: dict[str, pl.DataType] = {
     "segment": pl.Categorical,
     "version": pl.Categorical,
 }
-OPTIONAL_DTYPES: dict[str, pl.DataType] = {
+OPTIONAL_DTYPES: dict[str, pl.DataType | type[pl.DataType]] = {
     "pupil": pl.Float64,
     "is_blink": pl.Boolean,
     "is_saccade": pl.Boolean,

@@ -7,7 +7,7 @@ conveniences. Heavy stages run via Snakemake / the deepMReye env.
 
 import argparse
 import sys
-from glob import glob as _glob  # noqa: PTH207 (need shell-style absolute globs)
+from glob import glob as _glob
 from pathlib import Path
 
 import structlog
@@ -45,7 +45,7 @@ def _cmd_gate0_summary(args: argparse.Namespace) -> int:
 
 
 def _cmd_gate0_fov(args: argparse.Namespace) -> int:
-    paths = [Path(p) for p in _glob(args.glob, recursive=True)]
+    paths = [Path(p) for p in _glob(args.glob, recursive=True)]  # noqa: PTH207
     if not paths:
         print("No files matched glob:", args.glob)
         return 1
