@@ -72,9 +72,11 @@ clean:
 # --- project-specific ----------------------------------------------------
 
 # Gate-0 triage: tabulate HCP eyetrack_summary.csv usability (eyefrac/TRcount).
-gate0-summary root:
+# With no arg, uses HCPET_HCP_RAW_ROOT from .env/project.yaml.
+gate0-summary root="":
     uv run python -m hcpet.cli gate0-summary {{root}}
 
-# Gate-0 feasibility: eyeball-FOV bounding-box check on a folder of HCP EPIs.
-gate0-fov glob:
-    uv run python -m hcpet.cli gate0-fov "{{glob}}"
+# Gate-0 feasibility: eyeball-FOV bounding-box check on HCP EPIs.
+# With no arg, globs MOVIE EPIs under the configured HCP root.
+gate0-fov glob="":
+    uv run python -m hcpet.cli gate0-fov {{glob}}

@@ -13,6 +13,7 @@ from pathlib import Path
 import structlog
 
 from hcpet import __version__
+from hcpet.config import load_project_config
 from hcpet.deepmreye import check_eyeball_fov
 from hcpet.manifest import gate0_summary_triage
 
@@ -29,9 +30,11 @@ def _configure_logging() -> None:
 
 
 def _cmd_gate0_summary(args: argparse.Namespace) -> int:
-    table = gate0_summary_triage(Path(args.root))
+    # Fall back to the configured path (.env / project.yaml) when no root is given.
+    root = Path(args.root) if args.root else load_project_config().paths.hcp_raw_root
+    table = gate0_summary_triage(root)
     if table.is_empty():
-        print("No *_eyetrack_summary.csv found under", args.root)
+        print("No *_eyetrack_summary.csv found under", root)
         return 1
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -45,9 +48,14 @@ def _cmd_gate0_summary(args: argparse.Namespace) -> int:
 
 
 def _cmd_gate0_fov(args: argparse.Namespace) -> int:
-    paths = [Path(p) for p in _glob(args.glob, recursive=True)]  # noqa: PTH207
+    if args.glob:
+        pattern = args.glob
+    else:
+        root = load_project_config().paths.hcp_raw_root
+        pattern = str(root / "**" / "unprocessed" / "7T" / "tfMRI_MOVIE*" / "*MOVIE*.nii.gz")
+    paths = [Path(p) for p in _glob(pattern, recursive=True)]  # noqa: PTH207
     if not paths:
-        print("No files matched glob:", args.glob)
+        print("No files matched glob:", pattern)
         return 1
     results = check_eyeball_fov(paths)
     n_covered = sum(covered for _, _, covered in results)
@@ -65,13 +73,23 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_sum = sub.add_parser("gate0-summary", help="tabulate HCP eyetrack_summary.csv usability")
-    p_sum.add_argument("root", help="HCP raw root (HCPET_HCP_RAW_ROOT)")
+    p_sum.add_argument(
+        "root",
+        nargs="?",
+        default=None,
+        help="HCP raw root (default: configured HCPET_HCP_RAW_ROOT from .env/project.yaml)",
+    )
     p_sum.add_argument("--out", default="data/generated/gate0_summary.tsv")
     p_sum.add_argument("--eyefrac-min", type=float, default=0.70)
     p_sum.set_defaults(func=_cmd_gate0_summary)
 
     p_fov = sub.add_parser("gate0-fov", help="eyeball-FOV bounding-box pre-filter on EPIs")
-    p_fov.add_argument("glob", help="shell glob of unprocessed 7T EPIs (quote it)")
+    p_fov.add_argument(
+        "glob",
+        nargs="?",
+        default=None,
+        help="shell glob of EPIs, quoted (default: MOVIE EPIs under the configured HCP root)",
+    )
     p_fov.set_defaults(func=_cmd_gate0_fov)
 
     return parser

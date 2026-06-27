@@ -47,8 +47,11 @@ mkdir -p data/{raw,processed,generated} results/{figures,tables} logs
 just check
 
 # 4. Gate-0 feasibility (cheap; do these first — see docs/PLAN.md)
-just gate0-summary "$HCPET_HCP_RAW_ROOT"      # HCP usability triage (eyefrac/TRcount)
-just gate0-fov "<glob of unprocessed 7T EPIs>"  # eyeball-FOV coverage check
+#    With no argument these use HCPET_HCP_RAW_ROOT from .env (edit .env first).
+just gate0-summary                 # HCP usability triage (eyefrac/TRcount)
+just gate0-fov                     # eyeball-FOV coverage check on MOVIE EPIs
+#    ...or pass an explicit path/glob:
+just gate0-summary /path/to/HCP_movie_unprocessed
 
 # 5. pipeline (Snakemake)
 just pipeline-dry         # show the DAG

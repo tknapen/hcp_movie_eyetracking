@@ -84,8 +84,8 @@ never co-imported with the analysis stack. Run it across a BIDS file boundary:
 
 - `just sync` — set up the environment from lockfiles
 - `just check` — run all quality gates (lint, typecheck, test, marimo)
-- `just gate0-summary $HCPET_HCP_RAW_ROOT` — Gate-0 usability triage from summary CSVs
-- `just gate0-fov "<glob of EPIs>"` — Gate-0 eyeball-FOV bounding-box check
+- `just gate0-summary` — Gate-0 usability triage (uses HCPET_HCP_RAW_ROOT from .env)
+- `just gate0-fov` — Gate-0 eyeball-FOV bounding-box check on MOVIE EPIs
 - `just pipeline-dry` / `just pipeline` — Snakemake DAG
 - `just pipeline-slurm` — submit to the cluster
 
