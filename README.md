@@ -26,6 +26,9 @@ in (look for `TODO(tknapen, ...)` / `raise NotImplementedError`).
 ## Quickstart (on the server, after cloning)
 
 ```bash
+# 0. task runner (if `just` is missing — it's a single static binary)
+uv tool install rust-just     # or: pixi global install just / conda install -c conda-forge just
+
 # 1. environment (uv for Python; pixi for CUDA/HDF5/ANTs + the deepMReye env)
 just sync                 # or: uv sync  (+ pixi install if using GPU)
 just hooks                # install pre-commit
@@ -52,6 +55,24 @@ deepMReye runs in its own environment:
 ```bash
 pixi run -e deepmreye python -m hcpet.deepmreye --help
 ```
+
+### Without `just`
+
+`just` only shells out to `uv`/`snakemake`, so every recipe has a raw equivalent if you
+can't install it:
+
+```bash
+uv sync                                              # just sync
+uv run ruff check --fix && uv run ruff format \
+  && uv run ty check src && uv run pytest \
+  && uv run marimo check --strict notebooks/*.py     # just check
+uv run hcpet gate0-summary "$HCPET_HCP_RAW_ROOT"     # just gate0-summary ...
+uv run hcpet gate0-fov "<glob of EPIs>"              # just gate0-fov ...
+uv run snakemake -n                                  # just pipeline-dry
+uv run snakemake --cores 8                           # just pipeline
+```
+
+See the [`justfile`](justfile) for the full list.
 
 ## Layout
 
