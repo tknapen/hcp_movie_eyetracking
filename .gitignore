@@ -1,0 +1,42 @@
+# --- python / build ---
+__pycache__/
+*.egg-info/
+*.pyc
+.venv/
+.pixi/
+dist/
+build/
+
+# --- tooling caches ---
+.hypothesis/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pyrefly_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+.marimo.toml
+
+# --- data tiers (never commit; see lab-conventions/07-project-layout.md) ---
+data/raw/
+data/processed/
+data/generated/
+results/
+logs/
+
+# --- secrets / local config ---
+.env
+.claude/settings.local.json
+
+# --- large local sources that live outside this repo's history ---
+# The original 16 GB offline dataset + its old git repo, and the 1.4 GB
+# example EPI, stay on disk locally but are NOT part of this repo.
+eyetracking_experiment/
+example_raw_fMRI_data/
+
+# --- experiment stimulus media (11 GB of HCP mp4s) ---
+experiment/movs/
+
+# --- os ---
+.DS_Store

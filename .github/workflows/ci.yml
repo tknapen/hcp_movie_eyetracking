@@ -1,0 +1,23 @@
+name: CI
+on: [push, pull_request]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # required for uv-dynamic-versioning
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - run: uv python install ${{ matrix.python-version }}
+      - uses: extractions/setup-just@v3
+      - run: uv sync --locked
+      # `just check` runs lint + typecheck + tests + marimo check. pixi/CUDA and the
+      # deepMReye env are not exercised in CI (no GPU); they run on the lab server.
+      - run: just check

@@ -1,0 +1,22 @@
+# Snakemake entry point (lab-conventions/06-pipelines.md).
+# Run: just pipeline-dry  /  just pipeline  /  just pipeline-slurm
+#
+# Pipeline outputs go to data/processed/ (derivatives). Stages A and C run in the
+# default (analysis) env; Stage B runs in the deepMReye env (see rule directives).
+# Most rules are skeletons pending the Stage implementations in src/hcpet/.
+
+configfile: "configs/project.yaml"
+
+HCP_RUNS = config["hcp_runs"]
+
+
+rule all:
+    input:
+        # The release deliverable (Stage D aim 1): the fused BIDS gaze derivative.
+        "data/processed/derivatives/hcpet-gaze/dataset_description.json",
+
+
+include: "rules/stage_a.smk"
+include: "rules/stage_b.smk"
+include: "rules/stage_c.smk"
+include: "rules/stage_d.smk"

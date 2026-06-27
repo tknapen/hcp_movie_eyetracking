@@ -1,0 +1,31 @@
+# deepMReye (Stage B) configuration. Run in the pixi `deepmreye` environment.
+# See docs/PLAN.md Stage B and src/hcpet/deepmreye.py.
+
+# Pretrained weights (free baseline + fine-tune init). https://osf.io/mrhk9/
+pretrained_weights_url: https://osf.io/mrhk9/
+
+# fMRI input: unprocessed VOLUME EPI (eyeballs in FOV). NOT CIFTI.
+# Prefer the SBRef as the ANTs moving image (cleaner at 7T oblique).
+use_sbref_as_moving_image: true
+
+training:
+  strategy: leave_subjects_out   # leave_subjects_out | cv | finetune | pretrained_only
+  n_folds: 5                     # grouped by subject
+  inner_timesteps: 10
+  epochs: 25
+  steps_per_epoch: 1500
+  batch_size: 8
+  learning_rate: 2.0e-5
+
+# Gate-0 GO/NO-GO #1: eyeball-FOV coverage. Fraction of subjects that must clear
+# the coverage check before scaling to full LSO.
+feasibility:
+  min_subjects_with_coverage: 0.60
+  smoke_test_subjects: 5
+  smoke_test_target_r: 0.6
+  smoke_test_max_euclidean_dva: 4.0
+
+# Evaluation targets (free-viewing / movie regime).
+evaluation:
+  target_median_euclidean_dva: 3.0
+  must_beat_baselines: [center_bias, static_normative, pretrained_only]

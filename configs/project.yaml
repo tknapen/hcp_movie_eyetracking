@@ -1,0 +1,26 @@
+# Project-level configuration. Paths may be overridden by HCPET_* env vars / .env
+# (see src/hcpet/config.py and .env.example). Anything machine-specific belongs in
+# .env, not here.
+
+paths:
+  hcp_raw_root: /tank/shared/2021/visual/HCP_movie_unprocessed
+  offline_raw_root: data/raw/offline
+  derivatives_root: data/processed
+  generated_root: data/generated
+
+# HCP run-name -> BIDS run + expected TR count (TR = 1.0 s).
+hcp_runs:
+  MOVIE1_CC1: { run: 1, n_tr: 921 }
+  MOVIE2_HO1: { run: 2, n_tr: 918 }
+  MOVIE3_CC2: { run: 3, n_tr: 915 }
+  MOVIE4_HO2: { run: 4, n_tr: 901 }
+
+tr_seconds: 1.0
+deepmreye_subtr_samples: 10   # gaze coords per TR in deepMReye labels
+
+geometry:
+  offline: configs/geometry/offline.yaml
+  hcp: configs/geometry/hcp.yaml
+
+qa: configs/qa.yaml
+deepmreye: configs/deepmreye.yaml

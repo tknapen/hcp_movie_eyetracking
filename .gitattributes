@@ -1,0 +1,8 @@
+# Normalize line endings
+* text=auto eol=lf
+
+# Vendored convention/style snapshots are documentation, not project code:
+# keep them out of language stats.
+lab-conventions/** linguist-vendored
+lab-style/**       linguist-vendored
+notebooks/archive/** linguist-documentation

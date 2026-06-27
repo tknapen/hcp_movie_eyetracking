@@ -1,0 +1,5 @@
+Vendored copy of lab-style
+Source: git@github.com:tknapen/lab-style.git
+Vendored from commit: 403450bb4ab591ec39107f64e82b2a20390f568c
+Note: this is a committed snapshot for clone-and-run. The live repo lives at ~/code/lab-style.
+To update: re-vendor from the live repo, or convert to a submodule once pushed.

@@ -1,0 +1,18 @@
+# SLURM workflow profile (lab-conventions/06-pipelines.md). Tune to the lab cluster.
+# Used by: just pipeline-slurm  (snakemake --executor slurm --workflow-profile ...)
+
+executor: slurm
+jobs: 50
+default-resources:
+  slurm_partition: "gpu"      # set the real partition/account
+  slurm_account: ""           # FILL IN
+  runtime: 240                # minutes
+  mem_mb: 16000
+  cpus_per_task: 4
+
+# Per-rule overrides (deepMReye wants a GPU; ANTs coreg is CPU-heavy).
+set-resources:
+  stage_b_predict:
+    slurm_extra: "'--gres=gpu:1'"
+    mem_mb: 32000
+    runtime: 720

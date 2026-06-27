@@ -1,0 +1,80 @@
+# justfile — see lab-conventions/08-commands.md
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+default:
+    @just --list
+
+# --- environment ---------------------------------------------------------
+
+# Sync the full environment (uv + pixi if present)
+sync:
+    @if [ -f pixi.lock ]; then pixi install --locked; fi
+    uv sync --locked
+
+# Update lockfiles (run when pyproject.toml changes)
+lock:
+    uv lock
+    @if grep -q '\[tool.pixi' pyproject.toml; then pixi install; fi
+
+# --- code quality --------------------------------------------------------
+
+lint:
+    uv run ruff check --fix
+    uv run ruff format
+
+typecheck:
+    uv run ty check src
+
+# --- tests ---------------------------------------------------------------
+
+test *args:
+    uv run pytest {{args}}
+
+test-slow:
+    uv run pytest -m slow
+
+# --- notebooks -----------------------------------------------------------
+
+notebook name:
+    uv run marimo edit notebooks/{{name}}.py
+
+notebook-check:
+    uv run marimo check --strict notebooks/
+
+# --- the gate ------------------------------------------------------------
+
+# Run everything CI runs. If this passes, you're done.
+check: lint typecheck test notebook-check
+    @echo "All checks passed."
+
+# --- pipelines -----------------------------------------------------------
+
+pipeline-dry:
+    uv run snakemake -n
+
+pipeline cores="8":
+    uv run snakemake --cores {{cores}}
+
+pipeline-slurm jobs="50":
+    uv run snakemake --executor slurm --jobs {{jobs}} --workflow-profile workflow/profiles/slurm
+
+# --- maintenance ---------------------------------------------------------
+
+# Install pre-commit hooks
+hooks:
+    uv run pre-commit install
+
+# Clean caches and build artifacts. Does NOT touch data/.
+clean:
+    rm -rf .pytest_cache .ruff_cache .pyrefly_cache .hypothesis htmlcov dist build
+    find . -type d -name __pycache__ -exec rm -rf {} +
+
+# --- project-specific ----------------------------------------------------
+
+# Gate-0 triage: tabulate HCP eyetrack_summary.csv usability (eyefrac/TRcount).
+gate0-summary root:
+    uv run python -m hcpet.cli gate0-summary {{root}}
+
+# Gate-0 feasibility: eyeball-FOV bounding-box check on a folder of HCP EPIs.
+gate0-fov glob:
+    uv run python -m hcpet.cli gate0-fov "{{glob}}"

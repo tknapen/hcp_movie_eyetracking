@@ -1,0 +1,27 @@
+# Stage A usability QA thresholds (see docs/PLAN.md, Stage A, and src/hcpet/eyelink.py).
+# Computed per subject x run on movie (non-rest) TRs. Tune against the Stage-C
+# reference on the subset where both exist.
+
+thresholds:
+  valid_fraction_min: 0.70
+  interpolated_fraction_max: 0.30
+  on_screen_fraction_min: 0.85
+  blink_rate_per_min_max: 30
+  max_gap_ms: 5000
+  signal_range_dva_min: 0.5
+  tracking_loss_segments_max: 10
+  clock_slope_ms_tol: 5            # |fitted TR spacing - 1000 ms| must be <= this
+
+# corr_to_normative (Pearson r vs Stage-C C̄, x and y separately) is the
+# discriminating metric defining the deepMReye training set.
+corr_to_normative:
+  good_min: 0.50
+  borderline_min: 0.30
+
+# Blink handling
+blink_pad_ms_before: 100
+blink_pad_ms_after: 150
+interp_max_gap_ms: 250
+
+# deepMReye training pool floor; below this, descope to pretrained-only B.
+min_training_subjects: 15
