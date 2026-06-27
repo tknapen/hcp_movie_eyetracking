@@ -26,8 +26,14 @@ in (look for `TODO(tknapen, ...)` / `raise NotImplementedError`).
 ## Quickstart (on the server, after cloning)
 
 ```bash
-# 0. task runner (if `just` is missing — it's a single static binary)
-uv tool install rust-just     # or: pixi global install just / conda install -c conda-forge just
+# 0. toolchain. If the server has neither uv nor just, one script installs both
+#    (uv/pixi/just are self-contained static binaries — no root, no system Python;
+#    uv downloads its own CPython):
+bash scripts/bootstrap.sh          # add --pixi for the deepMReye/CUDA env
+# ...or by hand:
+#   curl -LsSf https://astral.sh/uv/install.sh | sh   # uv (no root, no python needed)
+#   export PATH="$HOME/.local/bin:$PATH"
+#   uv tool install rust-just                          # just (optional; raw cmds below work too)
 
 # 1. environment (uv for Python; pixi for CUDA/HDF5/ANTs + the deepMReye env)
 just sync                 # or: uv sync  (+ pixi install if using GPU)
