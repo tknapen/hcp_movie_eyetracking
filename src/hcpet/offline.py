@@ -29,8 +29,14 @@ log = structlog.get_logger()
 _OFFLINE_GEOMETRY_YAML = (
     Path(__file__).resolve().parents[2] / "configs" / "geometry" / "offline.yaml"
 )
-# the exptools2 movie onset: trial-1, phase-1 (after the 24 s start fixation)
-_MOVIE_ONSET_RE = re.compile(r"^MSG\s+(\d+)\s+start_type-stim_trial-1_phase-1\b")
+# The movie content onset is the inner movie session's stimulus phase,
+# ``start_type-stim_trial-0_phase-1`` — which comes ~25 s AFTER the run starts: a 24 s
+# start fixation (``start_duration``) + a 1 s fix-pre (``fix_movie_interval``). The
+# earlier ``trial-1_phase-1`` marks the *start fixation*, not the movie, so keying it
+# leaves a constant ~25 TR offset vs the in-scanner HCP movie clock. ``phase-2`` of the
+# same inner trial marks the movie end (movie_duration s later) — used as a sanity check.
+_MOVIE_ONSET_RE = re.compile(r"^MSG\s+(\d+)\s+start_type-stim_trial-0_phase-1\b")
+_MOVIE_END_RE = re.compile(r"^MSG\s+(\d+)\s+start_type-stim_trial-0_phase-2\b")
 _MOVIE_FILE_RE = re.compile(r"(7T_MOVIE\d_[A-Z]+\d)", re.IGNORECASE)
 
 
@@ -47,8 +53,13 @@ def _blink_intervals(events: pl.DataFrame) -> list[tuple[float, float]]:
     return list(zip(blinks["onset"].to_list(), blinks["offset"].to_list(), strict=False))
 
 
-def movie_onset_ms(asc_path: Path) -> float:
-    """EyeLink-clock time (ms) of the movie onset (``start_type-stim_trial-1_phase-1``).
+def movie_onset_ms(asc_path: Path, *, expected_duration_s: float | None = None) -> float:
+    """EyeLink-clock time (ms) of the **movie content** onset (``stim_trial-0_phase-1``).
+
+    This is the inner movie session's stimulus phase, i.e. *after* the 24 s start fixation
+    + 1 s fix-pre — the marker that aligns with the in-scanner HCP movie clock. If the
+    movie-end marker (``phase-2``) is present and ``expected_duration_s`` is given, the
+    onset→end span is checked against it as an alignment sanity gate.
 
     Raises
     ------
@@ -56,11 +67,24 @@ def movie_onset_ms(asc_path: Path) -> float:
         If the movie-onset marker is absent.
     """
     asc_path = Path(asc_path)
+    onset: float | None = None
+    end: float | None = None
     with asc_path.open("r", errors="replace") as fh:
         for line in fh:
-            if (m := _MOVIE_ONSET_RE.match(line)) is not None:
-                return float(m.group(1))
-    raise AlignmentError(f"no movie-onset marker (trial-1 phase-1) in {asc_path}")
+            if onset is None and (m := _MOVIE_ONSET_RE.match(line)) is not None:
+                onset = float(m.group(1))
+            elif onset is not None and (m := _MOVIE_END_RE.match(line)) is not None:
+                end = float(m.group(1))
+                break
+    if onset is None:
+        raise AlignmentError(f"no movie-onset marker (stim_trial-0_phase-1) in {asc_path}")
+    if end is not None and expected_duration_s is not None:
+        span_s = (end - onset) / 1000.0
+        if abs(span_s - expected_duration_s) > 2.0:
+            log.warning(
+                "movie_span_off", asc=asc_path.name, span_s=span_s, expected_s=expected_duration_s
+            )
+    return onset
 
 
 def movie_for_run(events_tsv: Path) -> str | None:
@@ -134,7 +158,7 @@ def parse_offline(
     Pipeline: pick the eye policy (``left`` — the calibrated active eye — / ``right`` /
     ``cyclopean`` mean) -> ``pix2dva`` with the offline geometry -> the shared
     :func:`hcpet.quality.clean_dva_trace` (blink/loss/flicker) -> reference ``time_s`` to
-    the movie onset (``start_type-stim_trial-1_phase-1``) and clip to the movie window.
+    the movie-content onset (``start_type-stim_trial-0_phase-1``) and clip to the window.
 
     Parameters
     ----------
@@ -161,7 +185,7 @@ def parse_offline(
     if eye not in ("left", "right", "cyclopean"):
         raise HcpetError(f"unknown eye policy: {eye!r}")
     asc_path = Path(asc_path)
-    onset = movie_onset_ms(asc_path)
+    onset = movie_onset_ms(asc_path, expected_duration_s=movie_duration_s)
     rec = read_asc(asc_path)
     s = rec.samples
     geom = geometry or offline_geometry()

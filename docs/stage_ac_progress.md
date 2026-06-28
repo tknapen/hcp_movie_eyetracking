@@ -76,27 +76,29 @@ flag (≈0.16 vs 0.20 left-eye) as expected.
 
 `validate.cross_method_metrics` scores two traces on the shared 1 Hz grid (per-TR Pearson
 r_x/r_y **separately**, median Euclidean error, 2D gaze-density CC). Smoke comparison on
-**MOVIE2_HO1**: offline C̄ from 12 subjects (leave-one-subject-out **ceiling r_x = 0.68,
-r_y = 0.64**) vs high-eyefrac HCP A+ subjects.
+**MOVIE2_HO1**: offline C̄ from 12 subjects (leave-one-subject-out **ceiling r_x ≈ 0.68,
+r_y ≈ 0.62**) vs high-eyefrac HCP A+ subjects, at the **naive lag 0** (no fudge):
 
-| HCP subj | valid | flicker | r_x @lag0 | r_y @lag0 | best lag (TR) | **r_x @lag** | **r_y @lag** |
-|----------|-------|---------|-----------|-----------|---------------|--------------|--------------|
-| 155938   | 0.98  | 0.08    | −0.02     | 0.03      | **25**        | **0.71**     | **0.68**     |
-| 130114   | 0.96  | 0.16    | −0.04     | 0.00      | **25**        | **0.71**     | **0.71**     |
+| HCP subj | valid | flicker | **r_x** | **r_y** | median Euclid err (dva) | lag (TR) |
+|----------|-------|---------|---------|---------|--------------------------|----------|
+| 155938   | 0.98  | 0.08    | **0.71**| **0.67**| **0.92**                 | 0        |
+| 130114   | 0.96  | 0.16    | **0.71**| **0.70**| **1.04**                 | 0        |
+| 467351   | 0.27  | 0.80    | 0.63    | 0.64    | 2.52                     | 0        |
 
-**Headline:** at the naive lag 0 the two cohorts look uncorrelated (r ≈ 0), but a wide lag
-search finds a **single, subject-consistent offset of 25 TR ≈ 25 s**, and at that offset
-HCP-vs-C̄ reaches **r ≈ 0.68–0.71 — i.e. the offline stimulus ceiling itself**. The
-in-scanner HCP reconstruction and the offline normative therefore measure the *same* gaze
-signal: this validates Stage A (geometry + flicker + clean) and Stage C end to end.
+**Headline:** the two **direct** datasets agree **at the offline stimulus ceiling**
+(r ≈ 0.68–0.71) with **~1 dva median error, at lag 0** — even the deliberately-bad subject
+(valid 0.27, 80 % flicker) still recovers the gross gaze signal (r ≈ 0.63). This validates
+Stage A (16°/48 px-deg geometry + flicker + clean) and Stage C end to end: the in-scanner
+HCP reconstruction and the offline normative measure the *same* gaze.
 
-The 25 s offset is a clock zero-point difference, not a coordinate error: the offline trace
-is referenced to the `start_type-stim_trial-1_phase-1` marker, which precedes the movie
-content by the offline **24 s start fixation** (`expsettings.yml design.start_duration`).
-Fold that constant into the Stage-C onset (or key the post-fixation marker) and lag → 0;
-this is exactly what the PLAN's validation-lag gate is for, and it should be re-confirmed
-per movie once `segments.py` (the cut list) restricts the comparison to movie-content TRs.
-Run `scripts/validate_stages.py --max-lag 120` to reproduce.
+Getting to lag 0 required keying the offline clock to the **movie-content** marker
+(`start_type-stim_trial-0_phase-1`), not the **start-fixation** marker — they differ by a
+constant **25 s** (24 s `start_duration` + 1 s `fix_movie_interval`), confirmed by the
+movie-end (`phase-2`) marker landing exactly `movie_duration` later. An earlier keying on
+the fixation marker showed r ≈ 0 at lag 0 and a 25-TR best lag; `movie_onset_ms` now keys
+the movie marker (with a span sanity-check), so the validation-lag gate passes natively.
+Reproduce: `uv run python scripts/validate_stages.py --movie MOVIE2_HO1`. Re-confirm per
+movie once `segments.py` (the cut list) restricts the comparison to movie-content TRs.
 
 ## What is committed vs deferred
 
