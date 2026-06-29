@@ -100,14 +100,33 @@ the movie marker (with a span sanity-check), so the validation-lag gate passes n
 Reproduce: `uv run python scripts/validate_stages.py --movie MOVIE2_HO1`. Re-confirm per
 movie once `segments.py` (the cut list) restricts the comparison to movie-content TRs.
 
+## 6. `segments.py` — movie cut list (Stage 0c, done)
+
+Cut the clip/REST/validation timeline **straight from the stimulus mp4s** (ground truth,
+`/tank/shared/2020/hcp_movie/movies/`) via ffmpeg frame-luminance: REST = sustained
+near-black ("REST" white-on-black, ~20 s), clips = everything between, the final ~83 s
+clip = the repeated validation montage. Committed per movie to
+`configs/movie_segments/MOVIE{1..4}.tsv` (`scripts/build_segments.py`); `build_segment_table`
+expands to the per-TR `{clip_k, rest, validation_clip}` table; `content_tr_mask` restricts
+QA/metrics to movie-content TRs. Pre/Post versions differ only by a ≤1 TR shift of the
+validation onset (negligible at 1 Hz). Detected structure: MOVIE1 4 clips, MOVIE2 3, MOVIE3
+4, MOVIE4 3, each + an 82.2–82.5 s validation clip.
+
+`verify_boundaries` confirms the cut against the offline C̄: the discriminator is **group-
+median gaze speed** (clips move ~4.5× faster than REST on MOVIE2; the C̄ tracks stimulus
+motion in clips, sits still on the blank REST). Note: cross-subject *dispersion* does **not**
+separate (REST pins everyone to centre → low dispersion), and single-subject speed doesn't
+either — only the group-median speed inverts cleanly at the boundaries.
+
 ## What is committed vs deferred
 
 **Done + tested + validated on real data:** angular geometry; flicker cleaner; Stage A
 parse/align/clean/QA; Stage C parse/normative/ceiling/lag; cross-method metrics; the
-cross-cohort smoke script. `just check` green (41 tests, all synthetic/data-free).
+cross-cohort smoke script; **`segments.py` + the committed cut lists**. `just check` green
+(46 tests, all synthetic/data-free).
 
-**Deferred (clear TODOs):** segment/cut-list annotation (`segments.py` needs the published
-HCP cut list) → so traces are intermediate frames, not yet the canonical BIDS `GazeTrace`;
-`hedfpy` pupil bandpass (heavy env); the full usability table + 3-tier GOOD label (needs
-`corr_to_normative` against C̄); BIDS BEP020 export; Stage B/D. Pre-vs-Post movie-version
-confirmation across cohorts is what the lag test guards.
+**Deferred (clear TODOs):** the full usability table + 3-tier GOOD label (now unblocked —
+needs `corr_to_normative` vs C̄ on content TRs); canonical BIDS `GazeTrace`/BEP020 export;
+`hedfpy` pupil bandpass (heavy env); **Stage B (deepMReye)** — development plan now written
+in [`docs/stageB_plan.md`](stageB_plan.md); Stage D. The Pre/Post version difference is
+confirmed sub-TR (validation onset only) and dismissable for gaze.

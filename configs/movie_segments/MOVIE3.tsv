@@ -1,0 +1,12 @@
+segment	onset_s	offset_s
+rest	0.0	20.25
+clip_0	20.25	199.75
+rest	199.75	221.0
+clip_1	221.0	403.25
+rest	403.25	425.0
+clip_2	425.0	628.0
+rest	628.0	649.25
+clip_3	649.25	791.25
+rest	791.25	812.75
+validation_clip	812.75	895.25
+rest	895.25	915.0
