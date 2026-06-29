@@ -18,7 +18,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 plt.switch_backend("Agg")
-OUT = Path("results/figures/stageB_eyeball_extracted.png")
+OUT = Path("results/figures/stageB_qc/eyeball_extracted.png")
 
 
 def main(argv: list[str]) -> int:
