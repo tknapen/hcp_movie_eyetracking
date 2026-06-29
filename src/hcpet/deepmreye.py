@@ -127,7 +127,12 @@ def check_eyeball_fov(nifti_paths: list[Path]) -> list[tuple[Path, FovBox, bool]
 # --- heavy steps (deepmreye env) -------------------------------------------------
 
 
-def preprocess_run(epi_path: Path, out_dir: Path, *, use_sbref: bool = True) -> Path:
+def preprocess_run(
+    epi_path: Path,
+    out_dir: Path,
+    *,
+    transforms: list[str] | None = None,
+) -> Path:
     """ANTs-coregister to the deepMReye eye template and extract the eyeball voxels.
 
     Runs ``deepmreye.preprocess.get_masks()`` then ``run_participant(...)`` on the
@@ -143,10 +148,11 @@ def preprocess_run(epi_path: Path, out_dir: Path, *, use_sbref: bool = True) -> 
         Unprocessed VOLUME EPI (``..._tfMRI_MOVIE{N}_{dir}.nii.gz``); NOT CIFTI.
     out_dir : Path
         Where ``mask_*.p`` + ``report_*.html`` are written.
-    use_sbref : bool
-        Reserved for the 7T-oblique fallback (precompute the transform on the cleaner
-        ``_SBRef`` and pass it via ``run_participant(transforms=...)``); the direct path
-        registers the EPI itself.
+    transforms : list of str, optional
+        ANTs transform sequence passed to ``run_participant`` (default ``None`` uses
+        deepMReye's default ``["Affine", "Affine", "SyNAggro"]``). The **fallback for
+        fragile 7T-oblique registrations**: re-run a failed run with a different sequence
+        (e.g. ``["Rigid", "Affine", "SyNAggro"]``).
 
     Returns
     -------
@@ -171,6 +177,7 @@ def preprocess_run(epi_path: Path, out_dir: Path, *, use_sbref: bool = True) -> 
     link = out_dir / epi_path.name
     if not link.exists():
         link.symlink_to(epi_path.resolve())
+    kw = {"transforms": transforms} if transforms is not None else {}
     preprocess.run_participant(
         str(link),
         dme_template,
@@ -179,12 +186,13 @@ def preprocess_run(epi_path: Path, out_dir: Path, *, use_sbref: bool = True) -> 
         x_edges,
         y_edges,
         z_edges,
+        **kw,
     )
     base = epi_path.name.split(".nii")[0]
     pickle = out_dir / f"mask_{base}.p"
     if not pickle.is_file():
         raise CoverageError(f"deepMReye wrote no eyeball pickle for {epi_path.name}")
-    log.info("preprocess_run", epi=epi_path.name, pickle=str(pickle), use_sbref=use_sbref)
+    log.info("preprocess_run", epi=epi_path.name, pickle=str(pickle))
     return pickle
 
 

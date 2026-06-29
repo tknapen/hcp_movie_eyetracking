@@ -1,0 +1,74 @@
+"""Stage B GO/NO-GO #2 — deepMReye leave-one-subject-out training smoke test.
+
+RUN IN THE deepmreye ENV (standalone; imports deepmreye, not hcpet):
+
+    pixi run -e deepmreye python scripts/stageB_train.py
+
+Pairs each GOOD subject's deepMReye eyeball box (``mask_*.p`` from stageB_preprocess) with
+its in-scanner-EyeLink label tensor (``<sub>_<movie>.labels.npy`` from stageB_prep_labels),
+assembles a per-subject ``.npz`` (``preprocess.save_data``), and trains **from scratch**
+leave-one-subject-out (``create_cv_generators`` with ``num_cvs = n_subjects``). The GOOD
+EyeLink subjects are the *calibration/training set*; the held-out subject's predicted gaze
+is scored against its own EyeLink (r, median Euclidean error). Smoke target: held-out
+r > ~0.6 / EE < ~4 deg (docs/stageB_plan.md, configs/deepmreye.yaml).
+"""
+
+import pickle
+import sys
+from pathlib import Path
+
+import numpy as np
+from deepmreye import preprocess, train
+from deepmreye.util import data_generator, model_opts
+
+SMOKE = Path("data/generated/stageB_smoke")
+DATASET = SMOKE / "dataset"
+
+
+def _movie(base: str) -> str:
+    return next(t for t in base.split("_") if t.startswith("MOVIE"))
+
+
+def build_dataset() -> list[str]:
+    DATASET.mkdir(parents=True, exist_ok=True)
+    subjects = []
+    for mp in sorted(SMOKE.glob("mask_*.p")):
+        base = mp.name[len("mask_") : -2]  # e.g. 100610_7T_tfMRI_MOVIE2_PA
+        subj = base.split("_")[0]
+        label_p = SMOKE / f"{subj}_{_movie(base)}.labels.npy"
+        if not label_p.exists():
+            print(f"  no label for {base}; skip", flush=True)
+            continue
+        with mp.open("rb") as fh:
+            box = pickle.load(fh)  # (X,Y,Z,t)
+        label = np.load(label_p)  # (n_TR,10,2)
+        nt = min(box.shape[-1], label.shape[0])
+        box = preprocess.normalize_img(box[..., :nt])
+        preprocess.save_data(subj, [box], [label[:nt]], [base], f"{DATASET}/", center_labels=True)
+        subjects.append(subj)
+        print(f"  dataset += {subj} ({base}) box{box.shape} label{label[:nt].shape}", flush=True)
+    return subjects
+
+
+def main() -> int:
+    subjects = build_dataset()
+    n = len(subjects)
+    print(f"\n{n} subjects: {subjects}", flush=True)
+    if n < 3:
+        print("need >=3 subjects for LSO")
+        return 1
+    opts = model_opts.get_opts()
+    opts["epochs"] = 10  # smoke: fewer than the 25 production epochs
+    opts["steps_per_epoch"] = 250
+    generators = data_generator.create_cv_generators(f"{DATASET}/", num_cvs=n)  # LOO
+    model, _model_inference = train.train_model(
+        dataset="hcpet_smoke", generators=generators, opts=opts, verbose=1
+    )
+    _evaluation, scores = train.evaluate_model("hcpet_smoke", model, generators, verbose=1)
+    print("\n=== GO/NO-GO #2 held-out scores ===", flush=True)
+    print(scores, flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
