@@ -139,6 +139,11 @@ hcpet = { path = ".", editable = true }
 # analysis env; only materialized in the `deepmreye` environment. See docs/stageB_plan.md.
 [tool.pixi.feature.deepmreye.dependencies]
 python = "3.10.*"
+# GPU TensorFlow from conda-forge: a self-contained CUDA stack (cudatoolkit/cudnn pulled
+# as conda deps), which sidesteps the broken pip `tensorflow[and-cuda]` -> tensorrt-libs
+# resolution. With system-requirements cuda=12 (below) conda-forge selects the GPU build,
+# and it satisfies deepMReye's pip `tensorflow` requirement.
+tensorflow = "2.15.*"
 
 # deepMReye 0.3 needs TF 2.15 (Keras 2.x) + numpy<2 + antspyx<0.5 — the numpy<2 vs the
 # analysis env's numpy>=2.1 is exactly why this env must never co-exist. CUDA 12 matches
@@ -149,8 +154,8 @@ cuda = "12"
 [tool.pixi.feature.deepmreye.pypi-dependencies]
 deepmreye = "==0.3"
 antspyx = "<0.5"
-tensorflow = "==2.15.0"
-keras = "<3.0.0"
+# tensorflow (+ keras 2.x) comes from conda-forge above with the CUDA build, so it is not
+# listed here; deepMReye's pip `tensorflow` requirement is satisfied by the conda package.
 
 [tool.pixi.environments]
 default = { solve-group = "default" }

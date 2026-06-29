@@ -128,15 +128,64 @@ def check_eyeball_fov(nifti_paths: list[Path]) -> list[tuple[Path, FovBox, bool]
 
 
 def preprocess_run(epi_path: Path, out_dir: Path, *, use_sbref: bool = True) -> Path:
-    """ANTs-coregister to the eye template, extract + pickle eyeball voxels.
+    """ANTs-coregister to the deepMReye eye template and extract the eyeball voxels.
 
-    Notes
-    -----
-    Stub. TODO(tknapen, 2026-06): ``deepmreye.preprocess.get_masks()`` +
-    ``run_participant(..., as_pickle=True)``; write the ``plot_subject_report`` QC HTML
-    (inspect every run). Prefer the SBRef as the ANTs moving image at 7T oblique.
+    Runs ``deepmreye.preprocess.get_masks()`` then ``run_participant(...)`` on the
+    unprocessed VOLUME EPI: ANTs registers the run to the eye template over the eye masks
+    and cuts the eyeball box, writing ``mask_<base>.p`` (the pickled ``(X,Y,Z,t)`` eyeball
+    data that training consumes) and ``report_<base>.html`` (the registration QC — inspect
+    every run for "eye on eyeball"; this is GO/NO-GO #1). Heavy: imports ``deepmreye``/
+    ``ants`` lazily, so it must run in the ``deepmreye`` pixi env (CPU is fine here).
+
+    Parameters
+    ----------
+    epi_path : Path
+        Unprocessed VOLUME EPI (``..._tfMRI_MOVIE{N}_{dir}.nii.gz``); NOT CIFTI.
+    out_dir : Path
+        Where ``mask_*.p`` + ``report_*.html`` are written.
+    use_sbref : bool
+        Reserved for the 7T-oblique fallback (precompute the transform on the cleaner
+        ``_SBRef`` and pass it via ``run_participant(transforms=...)``); the direct path
+        registers the EPI itself.
+
+    Returns
+    -------
+    Path
+        The written ``mask_<base>.p`` pickle.
+
+    Raises
+    ------
+    CoverageError
+        If deepMReye produces no eyeball pickle (registration failed / no coverage).
     """
-    raise NotImplementedError("deepMReye preprocessing — see docs/PLAN.md Stage B.")
+    from deepmreye import preprocess  # ty: ignore[unresolved-import]  # deepmreye env only
+
+    epi_path = Path(epi_path)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (eyemask_small, eyemask_big, dme_template, _mask, x_edges, y_edges, z_edges) = (
+        preprocess.get_masks()
+    )
+    # run_participant writes mask_*.p / report_*.html next to its input; HCP EPIs live on
+    # read-only /tank, so stage a symlink in the writable out_dir and run there.
+    link = out_dir / epi_path.name
+    if not link.exists():
+        link.symlink_to(epi_path.resolve())
+    preprocess.run_participant(
+        str(link),
+        dme_template,
+        eyemask_big,
+        eyemask_small,
+        x_edges,
+        y_edges,
+        z_edges,
+    )
+    base = epi_path.name.split(".nii")[0]
+    pickle = out_dir / f"mask_{base}.p"
+    if not pickle.is_file():
+        raise CoverageError(f"deepMReye wrote no eyeball pickle for {epi_path.name}")
+    log.info("preprocess_run", epi=epi_path.name, pickle=str(pickle), use_sbref=use_sbref)
+    return pickle
 
 
 def gaze_to_label_tensor(
