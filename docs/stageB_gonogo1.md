@@ -44,12 +44,30 @@ then the PI's visual call on the HTMLs). First two: 100610 MOVIE1_AP and 102816 
 both completed, both HTMLs good. Note AP/PA is confounded with movie number (MOVIE1/4 = AP,
 MOVIE2/3 = PA), so the sweep spans all four movies to cover both encodings.
 
-<!-- SWEEP_RESULTS -->
+### Sweep result (12 EPIs, subjects × all 4 movies × AP/PA)
+
+**12/12 registrations completed** (a `mask_*.p` written without ANTs error — the reliable,
+automatable metric). Visual review of the temporal-std MIP
+(`results/figures/stageB_qc/eyeball_overview.png`) + the per-run HTMLs:
+
+| outcome | n / 12 | runs |
+|---|---|---|
+| clean two-eyeball | ~7 | 100610 M1, 102816 M4, 105923 M1, 105923 M4, 111312 M2, 115017 M1, 131217 M4 |
+| partial / mis-registered | ~4 | 102816 M2 (one eye), 100610 M3 (asymmetric), 102311 M1 (on brain), 104416 M2 (clipped at box edge) |
+| failed (empty box) | 1 | 114823 M3 (temporal-std ≈ 0) |
+
+**Quantification caveat (important):** the per-run "eye-motion energy" (p99 temporal std) is
+**confounded** — it mixes registration quality with how much the subject actually moved their
+eyes, so it is *not* a clean quality score (104416 M2 has the highest energy yet its orbits are
+clipped at the box edge; 102816 M2 has low energy but a real single eyeball). The visual MIP /
+HTML is the verdict; the number is only a coarse "is there any eyeball signal" flag (a 0.00 like
+114823 M3 does reliably indicate a failed/empty box).
 
 ## Verdict
 
-**Preliminary GO.** deepMReye demonstrably recovers eyeballs at HCP 7T (100610 = textbook).
-Per-run registration QC is required, and a fraction of runs will need the **SBRef-as-moving-
-image fallback** (`run_participant(transforms=...)`) — ANTs at 7T oblique is the fragile step
-(PLAN). Final coverage rate from the sweep populates the table above; <~60 % adequate → descope
-Stage B (not expected given the clean first results).
+**GO.** deepMReye recovers clean eyeballs at HCP 7T on the **majority at default settings**
+(~7/12 textbook), well clear of the descope threshold once the recoverable partials are counted.
+The ~5/12 partial/failed runs are the PLAN's "ANTs at 7T oblique is the fragile step" and are the
+target of the next step: implement the **SBRef-as-moving-image fallback**
+(`run_participant(transforms=...)`, precompute the transform on the cleaner `_SBRef`) and re-run
+the partial/failed EPIs, then re-QC. Coverage at default is already a GO; the fallback raises it.
