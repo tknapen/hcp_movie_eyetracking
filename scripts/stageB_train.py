@@ -44,7 +44,9 @@ def build_dataset() -> list[str]:
         label = np.load(label_p)  # (n_TR,10,2)
         nt = min(box.shape[-1], label.shape[0])
         box = preprocess.normalize_img(box[..., :nt])
-        preprocess.save_data(subj, [box], [label[:nt]], [base], f"{DATASET}/", center_labels=True)
+        # participant_ids: a (1, n_TR) 2-D id array (save_data does concatenate(axis=1).T)
+        ids = np.array([[base] * nt])
+        preprocess.save_data(subj, [box], [label[:nt]], [ids], f"{DATASET}/", center_labels=True)
         subjects.append(subj)
         print(f"  dataset += {subj} ({base}) box{box.shape} label{label[:nt].shape}", flush=True)
     return subjects
@@ -60,13 +62,16 @@ def main() -> int:
     opts = model_opts.get_opts()
     opts["epochs"] = 10  # smoke: fewer than the 25 production epochs
     opts["steps_per_epoch"] = 250
-    generators = data_generator.create_cv_generators(f"{DATASET}/", num_cvs=n)  # LOO
-    model, _model_inference = train.train_model(
-        dataset="hcpet_smoke", generators=generators, opts=opts, verbose=1
-    )
-    _evaluation, scores = train.evaluate_model("hcpet_smoke", model, generators, verbose=1)
-    print("\n=== GO/NO-GO #2 held-out scores ===", flush=True)
-    print(scores, flush=True)
+    # create_cv_generators returns ONE 8-tuple fold-bundle per CV; num_cvs=n => leave-one-
+    # subject-out. Train a model per fold and score its held-out subject.
+    folds = data_generator.create_cv_generators(f"{DATASET}/", num_cvs=n)
+    print(f"\n=== GO/NO-GO #2: leave-one-subject-out over {len(folds)} folds ===", flush=True)
+    for i, fold in enumerate(folds):
+        held_out = fold[3]  # single_testing_names
+        model, _ = train.train_model(dataset="hcpet_smoke", generators=fold, opts=opts, verbose=0)
+        _evaluation, scores = train.evaluate_model("hcpet_smoke", model, fold, verbose=0)
+        print(f"\n--- fold {i + 1}/{len(folds)} held-out {held_out} ---", flush=True)
+        print(scores, flush=True)
     return 0
 
 
