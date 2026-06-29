@@ -23,6 +23,7 @@ from nibabel.filebasedimages import ImageFileError
 from hcpet.errors import CoverageError
 
 if TYPE_CHECKING:
+    import polars as pl
     from nibabel.spatialimages import SpatialImage
 
 log = structlog.get_logger()
@@ -138,15 +139,75 @@ def preprocess_run(epi_path: Path, out_dir: Path, *, use_sbref: bool = True) -> 
     raise NotImplementedError("deepMReye preprocessing — see docs/PLAN.md Stage B.")
 
 
-def make_labels(gaze_parquet: Path, n_tr: int, *, subtr_samples: int = 10) -> Path:
-    """Convert a Stage-A GOOD trace (dva) into deepMReye ``[n_TR, 10, 2]`` labels.
+def gaze_to_label_tensor(
+    trace: "pl.DataFrame",
+    n_tr: int,
+    *,
+    subtr_samples: int = 10,
+    label_sign_y: float = 1.0,
+) -> np.ndarray:
+    """Resample a cleaned 1 kHz dva trace into deepMReye's ``[n_TR, subtr_samples, 2]``.
 
-    Notes
-    -----
-    Stub. TODO(tknapen, 2026-06): 10 evenly-spaced sub-TR samples/TR; blink/loss -> NaN;
-    ``preprocess.save_data(..., center_labels=True)``.
+    For each TR ``t`` (1 s), takes ``subtr_samples`` evenly-spaced sub-TR samples at
+    ``t + (k + 0.5)/subtr_samples`` s (nearest 1 kHz sample); invalid/blink/loss samples
+    and out-of-range TRs become ``NaN`` (deepMReye's generators drop any TR with a NaN).
+    Last axis is ``[x, y]`` in dva.
+
+    ``label_sign_y`` multiplies the vertical channel: our convention is +y up, but the
+    distributed pretrained models' y sign is **undocumented** (docs/stageB_plan.md NEW-1),
+    so this must be calibrated empirically against A+ before fine-tuning and then locked in.
+
+    Pure (no I/O), so it is unit-tested; :func:`make_labels` is the file wrapper.
     """
-    raise NotImplementedError("deepMReye label construction — see docs/PLAN.md Stage B.")
+    time_s = trace["time_s"].to_numpy()
+    x = trace["gaze_x_dva"].to_numpy().astype(np.float64)
+    y = trace["gaze_y_dva"].to_numpy().astype(np.float64)
+    if "valid" in trace.columns:
+        valid = trace["valid"].to_numpy()
+        x = np.where(valid, x, np.nan)
+        y = np.where(valid, y, np.nan)
+    order = np.argsort(time_s, kind="stable")
+    ts, xs, ys = time_s[order], x[order], y[order]
+
+    labels = np.full((n_tr, subtr_samples, 2), np.nan, dtype=np.float64)
+    offsets = (np.arange(subtr_samples) + 0.5) / subtr_samples
+    if ts.size:
+        for t in range(n_tr):
+            sample_times = t + offsets
+            idx = np.searchsorted(ts, sample_times)
+            in_range = idx < ts.size  # sample_times beyond the trace -> NaN (no data)
+            ix = np.clip(idx, 0, ts.size - 1)
+            labels[t, :, 0] = np.where(in_range, xs[ix], np.nan)
+            labels[t, :, 1] = np.where(in_range, ys[ix] * label_sign_y, np.nan)
+    return labels
+
+
+def make_labels(
+    gaze_parquet: Path,
+    n_tr: int,
+    *,
+    subtr_samples: int = 10,
+    label_sign_y: float = 1.0,
+    out_path: Path | None = None,
+) -> Path:
+    """Convert a Stage-A GOOD trace (Parquet, dva) into a deepMReye ``[n_TR, 10, 2]`` label.
+
+    Reads the cleaned 1 kHz trace, builds the label tensor via
+    :func:`gaze_to_label_tensor`, and saves it as ``.npy`` next to the trace (or at
+    ``out_path``). deepMReye's ``preprocess.save_data(..., center_labels=True)`` does the
+    final per-participant centering when the dataset is assembled (Stage B5).
+    """
+    import polars as pl
+
+    gaze_parquet = Path(gaze_parquet)
+    trace = pl.read_parquet(gaze_parquet)
+    labels = gaze_to_label_tensor(
+        trace, n_tr, subtr_samples=subtr_samples, label_sign_y=label_sign_y
+    )
+    out = out_path or gaze_parquet.with_suffix(".labels.npy")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    np.save(out, labels)
+    return out
 
 
 def train(dataset_dir: Path, out_dir: Path, *, strategy: str = "leave_subjects_out") -> Path:

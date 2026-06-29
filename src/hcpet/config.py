@@ -15,6 +15,7 @@ from hcpet.errors import ConfigError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PROJECT_YAML = REPO_ROOT / "configs" / "project.yaml"
+DEFAULT_QA_YAML = REPO_ROOT / "configs" / "qa.yaml"
 
 
 class Paths(BaseSettings):
@@ -87,3 +88,48 @@ def load_project_config(path: Path | None = None) -> ProjectConfig:
     raw.pop("qa", None)
     raw.pop("deepmreye", None)
     return ProjectConfig(paths=Paths(), **raw)
+
+
+class QaThresholds(BaseModel):
+    """Stage-A usability gates (``configs/qa.yaml``), flattened for convenience.
+
+    A run is **GOOD** (deepMReye training) iff all the basic gates pass *and*
+    ``corr_to_normative`` (x and y, vs the Stage-C C̄, on movie-content TRs) reaches
+    ``corr_good_min``; **usable-with-care** (validation only) iff the basic gates pass and
+    corr reaches ``corr_borderline_min``; else **unusable** (→ Stage B). See docs/PLAN.md
+    Stage A.
+    """
+
+    valid_fraction_min: float = 0.70
+    interpolated_fraction_max: float = 0.30
+    on_screen_fraction_min: float = 0.85
+    clock_slope_ms_tol: float = 5.0
+    corr_good_min: float = 0.50
+    corr_borderline_min: float = 0.30
+
+
+def load_qa_config(path: Path | None = None) -> QaThresholds:
+    """Load the Stage-A QA thresholds from ``configs/qa.yaml``.
+
+    Raises
+    ------
+    ConfigError
+        If the YAML file is missing or cannot be parsed.
+    """
+    yaml_path = path or DEFAULT_QA_YAML
+    if not yaml_path.is_file():
+        raise ConfigError(f"qa config not found: {yaml_path}")
+    try:
+        raw = yaml.safe_load(yaml_path.read_text())
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"could not parse {yaml_path}: {exc}") from exc
+    thr = raw.get("thresholds", {})
+    corr = raw.get("corr_to_normative", {})
+    return QaThresholds(
+        valid_fraction_min=thr.get("valid_fraction_min", 0.70),
+        interpolated_fraction_max=thr.get("interpolated_fraction_max", 0.30),
+        on_screen_fraction_min=thr.get("on_screen_fraction_min", 0.85),
+        clock_slope_ms_tol=thr.get("clock_slope_ms_tol", 5.0),
+        corr_good_min=corr.get("good_min", 0.50),
+        corr_borderline_min=corr.get("borderline_min", 0.30),
+    )

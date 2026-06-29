@@ -136,15 +136,21 @@ hdf5 = "*"
 hcpet = { path = ".", editable = true }
 
 # deepMReye feature: its own (older) Python + TF/CUDA + ANTs. Isolated from the
-# analysis env; only materialized in the `deepmreye` environment.
+# analysis env; only materialized in the `deepmreye` environment. See docs/stageB_plan.md.
 [tool.pixi.feature.deepmreye.dependencies]
 python = "3.10.*"
 
+# deepMReye 0.3 needs TF 2.15 (Keras 2.x) + numpy<2 + antspyx<0.5 — the numpy<2 vs the
+# analysis env's numpy>=2.1 is exactly why this env must never co-exist. CUDA 12 matches
+# the lab's Tesla T4 node; scoped to this feature so the default/laptop env is unaffected.
+[tool.pixi.feature.deepmreye.system-requirements]
+cuda = "12"
+
 [tool.pixi.feature.deepmreye.pypi-dependencies]
-deepmreye = "*"
-antspyx = "*"
-# tensorflow[and-cuda] is pulled in by deepmreye; pin CUDA via system-requirements
-# on the GPU node. Tune this on the server — see CLAUDE.md "deepMReye env".
+deepmreye = "==0.3"
+antspyx = "<0.5"
+tensorflow = "==2.15.0"
+keras = "<3.0.0"
 
 [tool.pixi.environments]
 default = { solve-group = "default" }

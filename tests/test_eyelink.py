@@ -1,8 +1,10 @@
 """Stage A pure helpers — synthetic only (src/hcpet/eyelink.py)."""
 
+import numpy as np
 import polars as pl
 
-from hcpet.eyelink import _blink_intervals, hcp_geometry, to_tr_grid
+from hcpet.config import QaThresholds, load_qa_config
+from hcpet.eyelink import UsabilityTier, _blink_intervals, compute_qa, hcp_geometry, to_tr_grid
 
 
 def test_hcp_geometry_default_is_angular_48_px_per_deg():
@@ -54,3 +56,100 @@ def test_to_tr_grid_aggregates_per_tr_over_valid_samples():
     assert grid["valid_fraction"][3] == 0.0  # TR with no samples at all
     assert grid["gaze_x_dva"][1] is None  # no valid samples -> null gaze
     assert grid["gaze_x_dva"][3] is None  # no samples at all -> null gaze
+
+
+# --- compute_qa: the 3-tier usability label ----------------------------------------
+
+SR_QA = 100  # samples/TR (rate is irrelevant to compute_qa; keeps fixtures small)
+
+
+def _segments(n_tr, n_rest):
+    """First n_rest TRs = rest, the rest = clip_0 (content)."""
+    seg = ["rest"] * n_rest + ["clip_0"] * (n_tr - n_rest)
+    return pl.DataFrame(
+        {
+            "tr": list(range(n_tr)),
+            "time_s": [float(i) for i in range(n_tr)],
+            "segment": seg,
+            "clip_index": [None if s == "rest" else 0 for s in seg],
+        },
+        schema_overrides={"tr": pl.Int64, "clip_index": pl.Int64},
+    )
+
+
+def _cleaned_trace(per_tr_x, per_tr_y, *, valid=True):
+    n_tr = len(per_tr_x)
+    tr = np.repeat(np.arange(n_tr), SR_QA)
+    return pl.DataFrame(
+        {
+            "time_ms": np.arange(n_tr * SR_QA, dtype=float),
+            "time_s": np.arange(n_tr * SR_QA, dtype=float) / SR_QA,
+            "tr": tr,
+            "gaze_x_dva": np.repeat(per_tr_x, SR_QA),
+            "gaze_y_dva": np.repeat(per_tr_y, SR_QA),
+            "is_blink": [False] * (n_tr * SR_QA),
+            "is_flicker": [False] * (n_tr * SR_QA),
+            "is_interpolated": [False] * (n_tr * SR_QA),
+            "valid": [valid] * (n_tr * SR_QA),
+        }
+    )
+
+
+def _normative(per_tr_x, per_tr_y):
+    n_tr = len(per_tr_x)
+    return pl.DataFrame({"tr": list(range(n_tr)), "gaze_x_dva": per_tr_x, "gaze_y_dva": per_tr_y})
+
+
+def test_compute_qa_good_when_gates_pass_and_corr_high():
+    n_tr = 40
+    t = np.arange(n_tr)
+    x = 3.0 * np.sin(t / 3.0)
+    y = 3.0 * np.cos(t / 3.0)
+    trace = _cleaned_trace(x, y)  # gaze == normative on every TR
+    qa = compute_qa(trace, segments=_segments(n_tr, 10), normative=_normative(x, y))
+    assert qa["tier"] == UsabilityTier.GOOD
+    assert qa["valid_fraction"] == 1.0
+    assert qa["on_screen_fraction"] == 1.0
+    assert qa["corr_to_normative_x"] > 0.99
+    assert qa["n_content_tr"] == 30  # rest TRs excluded
+
+
+def test_compute_qa_unusable_when_uncorrelated():
+    n_tr = 40
+    t = np.arange(n_tr)
+    norm_x, norm_y = 3.0 * np.sin(t / 3.0), 3.0 * np.cos(t / 3.0)
+    rng = np.random.default_rng(0)
+    trace = _cleaned_trace(rng.uniform(-3, 3, n_tr), rng.uniform(-3, 3, n_tr))
+    qa = compute_qa(trace, segments=_segments(n_tr, 10), normative=_normative(norm_x, norm_y))
+    assert qa["tier"] == UsabilityTier.UNUSABLE
+
+
+def test_compute_qa_rest_garbage_does_not_sink_a_good_run():
+    """REST TRs are excluded, so garbage there doesn't change the (content-only) label."""
+    n_tr = 40
+    t = np.arange(n_tr)
+    x = 3.0 * np.sin(t / 3.0)
+    y = 3.0 * np.cos(t / 3.0)
+    x_trace, y_trace = x.copy(), y.copy()
+    x_trace[:10] = 99.0  # off-screen garbage during rest only
+    trace = _cleaned_trace(x_trace, y_trace)
+    qa = compute_qa(trace, segments=_segments(n_tr, 10), normative=_normative(x, y))
+    assert qa["tier"] == UsabilityTier.GOOD
+    assert qa["on_screen_fraction"] == 1.0  # the off-screen rest samples are excluded
+
+
+def test_compute_qa_clock_failure_blocks_good():
+    n_tr = 40
+    t = np.arange(n_tr)
+    x, y = 3.0 * np.sin(t / 3.0), 3.0 * np.cos(t / 3.0)
+    trace = _cleaned_trace(x, y)
+    qa = compute_qa(trace, segments=_segments(n_tr, 10), normative=_normative(x, y), clock_ok=False)
+    assert qa["tier"] != UsabilityTier.GOOD
+
+
+def test_load_qa_config_matches_committed_yaml():
+    qa = load_qa_config()
+    assert isinstance(qa, QaThresholds)
+    assert qa.valid_fraction_min == 0.70
+    assert qa.corr_good_min == 0.50
+    assert qa.corr_borderline_min == 0.30

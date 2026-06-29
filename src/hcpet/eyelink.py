@@ -8,16 +8,28 @@ on ``pymovements`` (``cili`` dropped); biomechanical flicker handling lives in
 """
 
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 
 import numpy as np
 import polars as pl
 import structlog
 
+from hcpet.config import QaThresholds
 from hcpet.errors import AlignmentError
 from hcpet.geometry import ScreenGeometry
 from hcpet.io import read_asc
 from hcpet.quality import FlickerParams, clean_dva_trace
+from hcpet.segments import content_tr_mask
+
+
+class UsabilityTier(StrEnum):
+    """Stage-A 3-tier usability label — the contract defining the deepMReye LSO split."""
+
+    GOOD = "good"  # deepMReye training set
+    USABLE_WITH_CARE = "usable_with_care"  # validation only
+    UNUSABLE = "unusable"  # -> Stage B fills these in
+
 
 log = structlog.get_logger()
 
@@ -268,47 +280,120 @@ def to_tr_grid(trace: pl.DataFrame, n_tr: int) -> pl.DataFrame:
     )
 
 
-def compute_qa(trace: pl.DataFrame, *, normative: pl.DataFrame | None = None) -> dict[str, float]:
-    """Compute per-run QA metrics (the basis for the 3-tier usability label).
+def _screen_half_extent_dva(geom: ScreenGeometry) -> tuple[float, float]:
+    """Half-width / half-height of the screen in dva (for the on-screen-fraction gate)."""
+    cx, cy = geom.width_px / 2.0, geom.height_px / 2.0
+    x_edge, _ = geom.pix2dva(np.array([float(geom.width_px)]), np.array([cy]))
+    _, y_edge = geom.pix2dva(np.array([cx]), np.array([0.0]))
+    return float(abs(x_edge[0])), float(abs(y_edge[0]))
+
+
+def compute_qa(
+    trace: pl.DataFrame,
+    *,
+    segments: pl.DataFrame | None = None,
+    normative: pl.DataFrame | None = None,
+    thresholds: QaThresholds | None = None,
+    geometry: ScreenGeometry | None = None,
+    clock_ok: bool = True,
+) -> dict[str, object]:
+    """Per-run QA metrics + the 3-tier usability label, on **movie-content TRs only**.
+
+    All fractions are computed over the samples whose TR is a clip / validation-clip TR
+    (REST excluded) when ``segments`` is given. ``corr_to_normative`` is the per-TR Pearson
+    correlation of this run's 1 Hz gaze against the Stage-C C̄ (x and y separately), over
+    content TRs — the discriminating GOOD metric. The label follows :class:`QaThresholds`
+    (docs/PLAN.md Stage A): GOOD needs the basic gates *and* ``corr >= corr_good_min`` on
+    both axes; USABLE-WITH-CARE needs the basic gates and ``corr >= corr_borderline_min``;
+    else UNUSABLE.
 
     Parameters
     ----------
     trace : polars.DataFrame
-        A cleaned 1 kHz trace (from :func:`clean`).
+        Cleaned 1 kHz trace (from :func:`clean`).
+    segments : polars.DataFrame, optional
+        Per-TR segment table (:func:`hcpet.segments.build_segment_table`); restricts QA to
+        movie-content TRs. If ``None``, all TRs are used.
     normative : polars.DataFrame, optional
-        Stage-C C̄ on the TR grid; if given, ``corr_to_normative`` (x and y) is computed
-        — the discriminating GOOD metric. Deferred when absent.
+        Stage-C C̄ on the 1 Hz grid (``tr``, ``gaze_x_dva``, ``gaze_y_dva``).
+    thresholds : QaThresholds, optional
+        Gates (default :class:`QaThresholds`).
+    geometry : ScreenGeometry, optional
+        For the on-screen bound (default HCP geometry).
+    clock_ok : bool
+        Whether the TRIALID clock fit passed (from :class:`AlignedRun`).
 
     Returns
     -------
-    dict of float
-        ``valid_fraction``, ``interpolated_fraction``, ``blink_fraction``,
-        ``flicker_fraction``, and (if ``normative`` given) ``corr_to_normative_x/y``.
-
-    Notes
-    -----
-    The full 3-tier label and ``configs/qa.yaml`` thresholds (on-screen fraction, clock
-    fit, etc.) are applied by the Stage-A driver; this returns the raw metrics.
-    TODO(tknapen, 2026-06): wire ``corr_to_normative`` once Stage C C̄ exists.
+    dict
+        ``valid_fraction``, ``interpolated_fraction``, ``on_screen_fraction``,
+        ``blink_fraction``, ``flicker_fraction``, ``corr_to_normative_x/y`` (NaN if no
+        ``normative``), ``n_content_tr``, ``clock_ok``, and ``tier`` (a
+        :class:`UsabilityTier` value).
     """
-    valid = trace["valid"].to_numpy()
-    metrics = {
-        "valid_fraction": float(valid.mean()) if valid.size else 0.0,
-        "interpolated_fraction": float(trace["is_interpolated"].to_numpy().mean())
-        if trace.height
-        else 0.0,
-        "blink_fraction": float(trace["is_blink"].to_numpy().mean()) if trace.height else 0.0,
-        "flicker_fraction": float(trace["is_flicker"].to_numpy().mean()) if trace.height else 0.0,
+    thresholds = thresholds or QaThresholds()
+    geom = geometry or hcp_geometry()
+    half_w, half_h = _screen_half_extent_dva(geom)
+
+    t = trace
+    if segments is not None:
+        content = segments.filter(content_tr_mask(segments))["tr"]
+        t = trace.filter(pl.col("tr").is_in(content))
+
+    valid = t["valid"].to_numpy()
+    n = valid.size
+    vx = t["gaze_x_dva"].to_numpy()
+    vy = t["gaze_y_dva"].to_numpy()
+    on_screen = np.isfinite(vx) & np.isfinite(vy) & (np.abs(vx) <= half_w) & (np.abs(vy) <= half_h)
+    n_valid = int(valid.sum())
+    metrics: dict[str, object] = {
+        "valid_fraction": float(valid.mean()) if n else 0.0,
+        "interpolated_fraction": float(t["is_interpolated"].to_numpy().mean()) if n else 0.0,
+        "on_screen_fraction": float(on_screen.sum() / n_valid) if n_valid else 0.0,
+        "blink_fraction": float(t["is_blink"].to_numpy().mean()) if n else 0.0,
+        "flicker_fraction": float(t["is_flicker"].to_numpy().mean()) if n else 0.0,
+        "n_content_tr": int(t["tr"].n_unique()) if n else 0,
+        "clock_ok": bool(clock_ok),
     }
+
+    corr_x = corr_y = float("nan")
     if normative is not None:
-        tr_grid = to_tr_grid(trace, n_tr=normative.height)
-        for axis in ("x", "y"):
-            a = tr_grid[f"gaze_{axis}_dva"].to_numpy()
-            b = normative[f"gaze_{axis}_dva"].to_numpy()
+        grid = to_tr_grid(trace, n_tr=normative.height)
+        if segments is not None:
+            keep = segments.filter(content_tr_mask(segments))["tr"]
+            grid = grid.filter(pl.col("tr").is_in(keep))
+            nrm = normative.filter(pl.col("tr").is_in(keep))
+        else:
+            nrm = normative
+        for axis, store in (("x", "corr_x"), ("y", "corr_y")):
+            a = grid[f"gaze_{axis}_dva"].to_numpy()
+            b = nrm[f"gaze_{axis}_dva"].to_numpy()
             ok = np.isfinite(a) & np.isfinite(b)
-            metrics[f"corr_to_normative_{axis}"] = (
-                float(np.corrcoef(a[ok], b[ok])[0, 1]) if ok.sum() > 2 else float("nan")
-            )
+            r = float(np.corrcoef(a[ok], b[ok])[0, 1]) if ok.sum() > 2 else float("nan")
+            if store == "corr_x":
+                corr_x = r
+            else:
+                corr_y = r
+    metrics["corr_to_normative_x"] = corr_x
+    metrics["corr_to_normative_y"] = corr_y
+
+    basic_ok = (
+        metrics["valid_fraction"] >= thresholds.valid_fraction_min
+        and metrics["interpolated_fraction"] <= thresholds.interpolated_fraction_max
+        and metrics["on_screen_fraction"] >= thresholds.on_screen_fraction_min
+        and clock_ok
+    )
+    # both axes must reach the threshold; a NaN axis (no overlap) cannot qualify as GOOD
+    corr_min = (
+        min(corr_x, corr_y) if (np.isfinite(corr_x) and np.isfinite(corr_y)) else float("nan")
+    )
+    if basic_ok and np.isfinite(corr_min) and corr_min >= thresholds.corr_good_min:
+        tier = UsabilityTier.GOOD
+    elif basic_ok and np.isfinite(corr_min) and corr_min >= thresholds.corr_borderline_min:
+        tier = UsabilityTier.USABLE_WITH_CARE
+    else:
+        tier = UsabilityTier.UNUSABLE
+    metrics["tier"] = tier
     return metrics
 
 
