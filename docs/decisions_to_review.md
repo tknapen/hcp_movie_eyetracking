@@ -1,0 +1,60 @@
+# Choices I made that you should reflect on
+
+Ordered by how much they move the science. Each has a dashboard under
+`results/dashboard/` (see `index.html`). ★ = highest-stakes.
+
+## ★1. HCP screen geometry — 16° tall ⇒ 48 px/deg, *linear* angular model, square pixels
+You gave "16° tall, 16×1024/768 wide". I turned that into a **linear** (constant deg/px)
+mapping — not the physical tangent model the offline rig uses — and assumed **square
+pixels**. Every HCP dva value (⇒ every `corr_to_normative`, every deepMReye label) rests on
+this. **Reflect:** is linear-vs-tangent acceptable at 16°? Are HCP pixels really square? This
+is provisional pending the real projector distance/size. → `dash_geometry`.
+
+## ★2. Flicker cleaning aggressiveness
+I flag a sample as flicker when a window is **fast (windowed RMS velocity > 50°/s) AND
+tortuous (straightness < 0.5)**, plus kinematic ceilings, with the **vertical axis 0.6×
+stricter**. The 50 / 0.5 / 0.6 numbers I calibrated on ~2 runs. This removes ~15–30% of
+"valid" samples and is the main reason the A+ pool fell from the eyefrac estimate (147
+subjects) to **58**. **Reflect:** is this too aggressive? The pool size is sensitive to these
+three numbers. → `dash_flicker`.
+
+## ★3. deepMReye label y-sign is NOT calibrated (left at +1)
+deepMReye's pretrained x/y sign convention is undocumented; I kept our +y-up labels (`label_
+sign_y = 1`) **without empirically checking it**. If deepMReye expects −y, the labels are
+flipped and training fights itself. The fine-tune running now uses +1. **Reflect / act:** this
+must be calibrated (correlate predictions vs A+ for both signs) before the production run. →
+`dash_labelsign`.
+
+## ★4. GOOD requires `corr_to_normative ≥ 0.50` on **both** axes
+I gated on x AND y. Vertical is the limiter (median corr_y 0.63 < corr_x 0.67); **all 14**
+"usable-with-care" runs are y-limited (x≥0.5, y<0.5; zero the other way). **Reflect:** should
+y have a lower threshold than x, given vertical is inherently noisier? That alone would grow
+the pool. → `dash_corr`.
+
+## 5. Cut list from the **Pre** mp4s; REST = luminance<12 for ≥15 s; validation = last ~83 s clip
+Boundaries detected from the videos (good — ground truth), but the thresholds (lum<12,
+min-rest 15 s, validation 83±12 s) are mine, and I cut from the **Pre** version (most
+subjects; v2 validation onset differs ≤1 TR). Verified against gaze (clips move ~5–6× faster
+than REST). **Reflect:** any boundary you want hand-checked? → `dash_segments`.
+
+## 6. Offline onset re-keyed to the movie-content marker (+25 s past the start fixation)
+I changed offline `t=0` from the start-fixation marker to `stim_trial-0_phase-1`. Validated by
+the cross-cohort lag collapsing to 0. **Reflect:** confirm this marker is right for all runs. →
+`dash_alignment`.
+
+## 7. Offline normative C̄ uses the **left** eye (the calibrated active eye), not cyclopean
+Left-eye for C̄; cyclopean had lower flicker but I kept left for calibration fidelity.
+**Reflect:** left vs cyclopean for the normative reference.
+
+## 8. Per-**run** median recentre (the PLAN wanted per-**clip**)
+Stage-A cleaning recenters by the whole-run median, not per-clip — simpler, but won't track
+slow within-run drift across clips as well. **Reflect:** upgrade to per-clip recenter.
+
+## 9. Smoke cohort = best-corr run per subject; from-scratch first, now fine-tuning `datasets_1to6`
+6 subjects (mostly MOVIE2), one run each; `center_labels=True`, deepMReye default `normalize_
+img`. **Reflect:** cohort representativeness; which pretrained init (`datasets_1to6` vs
+`dataset5_free_viewing`).
+
+## 10. QA / cleaning thresholds = `configs/qa.yaml` defaults
+valid≥0.70, on-screen≥0.85, interp≤0.30, blink-pad 100/150 ms, interp gaps ≤250 ms, clock
+tol 5 ms. Plan-derived, not tuned to this data. **Reflect:** any you want revisited.
