@@ -13,11 +13,13 @@ is scored against its own EyeLink (r, median Euclidean error). Smoke target: hel
 r > ~0.6 / EE < ~4 deg (docs/stageB_plan.md, configs/deepmreye.yaml).
 """
 
+import gc
 import pickle
 import sys
 from pathlib import Path
 
 import numpy as np
+import tensorflow as tf
 from deepmreye import preprocess, train
 from deepmreye.util import data_generator, model_opts
 
@@ -68,10 +70,20 @@ def main() -> int:
     print(f"\n=== GO/NO-GO #2: leave-one-subject-out over {len(folds)} folds ===", flush=True)
     for i, fold in enumerate(folds):
         held_out = fold[3]  # single_testing_names
-        model, _ = train.train_model(dataset="hcpet_smoke", generators=fold, opts=opts, verbose=0)
-        _evaluation, scores = train.evaluate_model("hcpet_smoke", model, fold, verbose=0)
+        # train_model -> (model, model_inference); evaluate_model needs the INFERENCE model
+        # (it does model.predict(X) -> (pred_gaze, predicted_error)).
+        _model, model_inference = train.train_model(
+            dataset="hcpet_smoke", generators=fold, opts=opts, verbose=0
+        )
+        _evaluation, scores = train.evaluate_model(
+            "hcpet_smoke", model_inference, fold, verbose=1
+        )
         print(f"\n--- fold {i + 1}/{len(folds)} held-out {held_out} ---", flush=True)
         print(scores, flush=True)
+        # release GPU memory between folds (sequential model builds otherwise OOM)
+        del model_inference, _model
+        tf.keras.backend.clear_session()
+        gc.collect()
     return 0
 
 
