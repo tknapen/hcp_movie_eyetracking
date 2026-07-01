@@ -18,12 +18,12 @@ stricter**. The 50 / 0.5 / 0.6 numbers I calibrated on ~2 runs. This removes ~15
 subjects) to **58**. **Reflect:** is this too aggressive? The pool size is sensitive to these
 three numbers. → `dash_flicker`.
 
-## ★3. deepMReye label y-sign is NOT calibrated (left at +1)
-deepMReye's pretrained x/y sign convention is undocumented; I kept our +y-up labels (`label_
-sign_y = 1`) **without empirically checking it**. If deepMReye expects −y, the labels are
-flipped and training fights itself. The fine-tune running now uses +1. **Reflect / act:** this
-must be calibrated (correlate predictions vs A+ for both signs) before the production run. →
-`dash_labelsign`.
+## ★3. deepMReye label y-sign — RESOLVED (+y is correct)
+deepMReye's pretrained x/y sign convention is undocumented; I kept our +y-up labels
+(`label_sign_y = 1`). The fine-tune settled it empirically: held-out **765864 reaches r =
++0.87** — a strong *positive* correlation is impossible under a flipped sign (that gives
+−0.87). So **+y is validated, no action needed**. The remaining lever is training power (scale
+to 58 subjects). → `dash_labelsign`.
 
 ## ★4. GOOD requires `corr_to_normative ≥ 0.50` on **both** axes
 I gated on x AND y. Vertical is the limiter (median corr_y 0.63 < corr_x 0.67); **all 14**

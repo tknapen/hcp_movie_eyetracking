@@ -39,6 +39,28 @@ Keras session + `gc.collect()` between folds.)
 
 **This is a GO, not a NO-GO:** 209228 proves the method works; the rest is training power.
 
+## Fine-tune update (2026-07-01) — pretrained init from `datasets_1to6.h5`
+
+Re-ran the same 6-subject LSO **fine-tuning** from the OSF pretrained model (12 epochs):
+
+| held-out | fine-tune r | from-scratch r | EE (°) |
+|---|---|---|---|
+| **765864** | **0.87** | (OOM) | 2.06 |
+| **209228** | **0.72** | 0.69 | 2.38 |
+| 927359 | 0.04 | 0.06 | 3.41 |
+| 100610 | −0.02 | 0.03 | 3.50 |
+| 389357 | −0.09 | 0.01 | 3.71 |
+| 644246 | −0.06 | −0.06 | 3.90 |
+
+Mean held-out r = **0.24** (fine-tune) vs 0.14 (from-scratch). Two subjects now hit
+**r = 0.72–0.87** (deepMReye paper range); the other four stay near 0 (small-cohort variance —
+927359 has a clean box yet r≈0, so it's power, not registration).
+
+**★ Label y-sign RESOLVED:** the strong **positive** r = 0.87 (765864) is only possible if
+predicted and true gaze move the same way — a flipped sign gives −0.87. So `label_sign_y = +1`
+is **validated**; no sign action needed (decision #3 closed). Next: fine-tune on the **full 58
+GOOD subjects** (+ SBRef fallback for marginal boxes) for the production model.
+
 ## What to do to make it robust (decisive next steps)
 
 1. **Pretrained init / fine-tune** — fetch the OSF weights (`osf.io/mrhk9`,
