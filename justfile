@@ -71,6 +71,13 @@ clean:
 
 # --- project-specific ----------------------------------------------------
 
+# Re-render the PA decision notebook to a static HTML dashboard
+# (results/dashboard/dash_pa_decision.html). Re-run after the
+# stageB_pa_corrected.sh experiment finishes to bake in the verdict.
+pa-decision:
+    uv run marimo export html notebooks/02_pa_decision.py -o results/dashboard/dash_pa_decision.html
+
+
 # Gate-0 triage: tabulate HCP eyetrack_summary.csv usability (eyefrac/TRcount).
 # With no arg, uses HCPET_HCP_RAW_ROOT from .env/project.yaml.
 gate0-summary root="":
