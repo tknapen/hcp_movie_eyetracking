@@ -80,7 +80,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="HCP raw root (default: configured HCPET_HCP_RAW_ROOT from .env/project.yaml)",
     )
     p_sum.add_argument("--out", default="data/generated/gate0_summary.tsv")
-    p_sum.add_argument("--eyefrac-min", type=float, default=0.70)
+    p_sum.add_argument(
+        "--eyefrac-min",
+        type=float,
+        default=70.0,
+        help="minimum eyefrac in PERCENT — the summary CSV column is 0-100",
+    )
     p_sum.set_defaults(func=_cmd_gate0_summary)
 
     p_fov = sub.add_parser("gate0-fov", help="eyeball-FOV bounding-box pre-filter on EPIs")
