@@ -2,13 +2,19 @@
 # Topup distortion-correct one PA movie run using its SpinEchoFieldMap AP/PA pair.
 # Usage: bash scripts/topup_pa.sh <SUBJ> <MOVIE>   e.g. 380036 MOVIE2   (MOVIE2/MOVIE3 are PA)
 set -euo pipefail
-export FSLDIR=/tank/tkn219/software/fsl
-export PATH="$FSLDIR/bin:$PATH"
+# /tank is the old lab-server mount; the VU cluster nodes carry the same storage at
+# /research/FGB-CognitivePsychology-Knapen. HCPET_TANK overrides both.
+TANK=${HCPET_TANK:-/tank}
+[ -d "$TANK" ] || TANK=/research/FGB-CognitivePsychology-Knapen
+export FSLDIR="$TANK/tkn219/software/fsl"
 export FSLOUTPUTTYPE=NIFTI_GZ
 source "$FSLDIR/etc/fslconf/fsl.sh" 2>/dev/null || true
+# AFTER fslconf: the share/fsl/bin wrappers it prepends hardcode the install-time
+# /tank prefix; putting the real ELF binaries first bypasses them.
+export PATH="$FSLDIR/bin:$PATH"
 
 SUBJ=$1; MOVIE=$2
-ROOT=/tank/shared/2021/visual/HCP_movie_unprocessed
+ROOT="$TANK/shared/2021/visual/HCP_movie_unprocessed"
 RUN="$ROOT/$SUBJ/unprocessed/7T/tfMRI_${MOVIE}_PA"
 OUT="data/generated/topup_test/${SUBJ}_${MOVIE}"
 mkdir -p "$OUT"
@@ -27,7 +33,7 @@ for i in $(seq 1 "$npa"); do echo "0 1 0 $TRT"  >> "$OUT/acqparams.txt"; done   
 for i in $(seq 1 "$nap"); do echo "0 -1 0 $TRT" >> "$OUT/acqparams.txt"; done   # AP = -y
 
 echo "[$SUBJ $MOVIE] topup (b02b0) ..."
-topup --imain="$OUT/se_merged" --datain="$OUT/acqparams.txt" --config=/net/sys/pvsst000/data/FGB-CognitivePsychology-Knapen/tkn219/projects/hcp_movie_eyetracking/scripts/b02b0_nosub.cnf \
+topup --imain="$OUT/se_merged" --datain="$OUT/acqparams.txt" --config="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/b02b0_nosub.cnf" \
       --out="$OUT/topup" --fout="$OUT/field" --iout="$OUT/se_unwarped" -v
 
 echo "[$SUBJ $MOVIE] applytopup to the PA movie EPI (inindex=1=PA, jac) ..."

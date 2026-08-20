@@ -18,7 +18,9 @@
 #            the comparison vs the uncorrected stageB_pa baseline, both scored
 #            with the identical scorer.
 #
-# RUN ON THE LAB GPU NODE (/tank mounted; FSL at /tank/tkn219/software/fsl):
+# RUN ON A GPU NODE WITH THE LAB STORAGE (e.g. node230). The old /tank prefix
+# and the VU-cluster /research/FGB-CognitivePsychology-Knapen prefix are the
+# same storage; auto-detected below (override with HCPET_TANK).
 #   nohup bash scripts/stageB_pa_corrected.sh &     # all stages, in order
 #   bash scripts/stageB_pa_corrected.sh 1           # a single stage
 #   bash scripts/stageB_pa_corrected.sh clean       # reclaim ~4.8GB/run corrected EPIs
@@ -42,6 +44,11 @@ set -uo pipefail   # deliberately NOT -e: per-run failures are logged + skipped
 PROJ=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)   # repo root, whatever this node mounts it as
 cd "$PROJ" || exit 1
 
+TANK=${HCPET_TANK:-/tank}
+[ -d "$TANK" ] || TANK=/research/FGB-CognitivePsychology-Knapen
+export HCPET_TANK="$TANK"                    # topup_pa.sh honours this too
+export PATH="$HOME/.pixi/bin:$HOME/.local/bin:$PATH"   # pixi + uv on cluster nodes
+
 CORR=data/generated/stageB_pa_corr           # everything new for this experiment
 PA=data/generated/stageB_pa                  # the uncorrected baseline pipeline
 TOPUP=data/generated/topup_test              # topup_pa.sh hardcodes this root
@@ -57,8 +64,8 @@ echo "== stageB_pa_corrected start $(date)  (log: $LOG) =="
 
 # ---- sanity: fail fast before any work --------------------------------------
 [ -f "$COHORT_SRC" ] || { echo "FATAL: $COHORT_SRC missing — the frozen stageB_pa cohort is this experiment's ground truth"; exit 1; }
-[ -d /tank/shared/2021/visual/HCP_movie_unprocessed ] || { echo "FATAL: /tank not mounted — run on the lab GPU node"; exit 1; }
-[ -x /tank/tkn219/software/fsl/bin/topup ] || { echo "FATAL: FSL topup not found at /tank/tkn219/software/fsl"; exit 1; }
+[ -d "$TANK/shared/2021/visual/HCP_movie_unprocessed" ] || { echo "FATAL: HCP raw root not under $TANK — set HCPET_TANK"; exit 1; }
+[ -x "$TANK/tkn219/software/fsl/bin/topup" ] || { echo "FATAL: FSL topup not found under $TANK/tkn219/software/fsl"; exit 1; }
 command -v pixi >/dev/null || { echo "FATAL: pixi not on PATH"; exit 1; }
 command -v uv   >/dev/null || { echo "FATAL: uv not on PATH"; exit 1; }
 
@@ -128,8 +135,9 @@ stage2() {
   [ "$n" -eq 0 ] && { echo "   stage 2 complete (nothing to do)."; return 0; }
   # stageB_preprocess.py has no skip-if-exists; the filter above provides it.
   # 8 EPIs per interpreter start to amortize pixi/TF startup.
+  # extraction is ANTs/CPU work — hide the GPUs so TF doesn't grab one
   xargs -a "$CORR/extract_todo.txt" -n 8 -P "$PREP_JOBS" \
-    pixi run -e deepmreye python scripts/stageB_preprocess.py "$CORR/masks"
+    env CUDA_VISIBLE_DEVICES= pixi run -e deepmreye python scripts/stageB_preprocess.py "$CORR/masks"
   local nmasks; nmasks=$(ls "$CORR/masks"/mask_*.p 2>/dev/null | wc -l)
   echo "   stage 2 done: $nmasks corrected masks present (registration QC: $CORR/masks/report_*.html)"
 }
@@ -172,7 +180,9 @@ import stageB_production_mm as m
 m.MASK_DIRS = [Path(os.environ["HCPET_MM_DIR"]) / "masks"]   # corrected boxes ONLY
 raise SystemExit(m.main())
 PY
+  # default to GPU 0 — GPU 1 may be in use by other lab jobs on this node
   HCPET_MM_DIR="$CORR" HCPET_MM_COHORT="$CORR/cohort.csv" \
+    CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}" \
     pixi run -e deepmreye python "$CORR/_train_corr.py"
   local rc=$?
   [ "$rc" -eq 0 ] || { echo "   stage 4 FAILED (rc=$rc)"; return 1; }
