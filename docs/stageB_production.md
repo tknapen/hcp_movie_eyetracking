@@ -1,0 +1,114 @@
+# Stage B production — scale-up, the AP/PA split, salvage deployment, topup
+
+Covers the 2026-07-01 → 07-08 production phase (after `stageB_gonogo2.md`). Written
+2026-08-20 when the project restarted after a pause; every number below is from the
+July runs (logs in `logs/`, dashboards in `results/dashboard/`).
+
+**Bottom line:** deepMReye works at the paper benchmark on **AP-encoded runs**
+(MOVIE1/4, held-out median r≈0.82 vs own EyeLink) and the AP salvage recipe is
+**deployed**: 295 of the 298 no-EyeLink AP runs predicted, **233 trusted runs across
+163 subjects** (trusted median r vs C̄ = 0.53), traces in
+`data/generated/salvage_ap/traces/`. **PA runs (MOVIE2/3) are unresolved** — the open
+experiment is a retrain on topup-corrected data (§5).
+
+---
+
+## 1 · Full-cohort preprocessing (`data/generated/stageB_all/`, 30 GB)
+
+`scripts/stageB_run_all.py` (flock-guarded, resumable; launched via
+`scripts/timer_stageB_all.sh`) extracted deepMReye eyeball boxes for **all 725 movie
+EPIs** (184 subjects; MOVIE1_AP 184, MOVIE2_PA 183, MOVIE3_PA 179, MOVIE4_AP 179).
+Finished 2026-07-04 00:53 (`FULL725.done`); `progress.csv` all-ok; ~2.7 min/run.
+Known terminal QC-rejects (degenerate eyeball boxes, `nonzero_frac`≈0):
+`680957_MOVIE1_AP`, `783462_MOVIE1_AP`, `901139_MOVIE4_AP`, `146937_MOVIE2_PA`.
+
+## 2 · Multi-movie fine-tune (`stageB_mm`) — and the bimodal result
+
+121 GOOD training runs pooled over all four movies, leave-subject-out
+(`build_cohort_mm.py` → `stageB_production_mm.py`, fine-tune from OSF
+`datasets_1to6.h5`). A mask-QC gate (`nonzero_frac ≥ 0.05`) was added after
+empty boxes were found producing constant predictions (identical euc=3.5551).
+
+Held-out vs own EyeLink (`validation_mm.csv`, 24 held-out runs): mean 0.54, median
+0.73 — **bimodal by phase encoding**: **AP median 0.82** (n=11, range 0.59–0.89,
+≈ the deepMReye-paper bar of ~0.84) vs **PA median 0.11** (n=10). The pooled mean
+is a mixture artifact; always report AP and PA separately. `euc` (the model's own
+predicted error) predicts accuracy at corr = −0.91 — the deployable confidence gate.
+Note: `stageB_mm` saved **no weights** (only predictions); `stageB_ap`/`stageB_pa`
+each saved `model_inference.weights.h5` (437 MB), and the deployed recipe needs
+only the AP weights.
+
+## 3 · Encoding split — PA is input-limited, not a pooling artifact
+
+Fully separate AP-only (54 train runs) and PA-only (63) models, same held-out
+subjects (`build_cohort_encoding.py`; `dash_encoding.html`):
+
+| model | held-out r vs A+ |
+|---|---|
+| AP-only | **0.81** (pooled-AP 0.81) |
+| PA-only | 0.24 (pooled-PA 0.25) |
+
+Specialization does not fix PA. The input differs: **PA eyeball-box tSNR is half of
+AP** (median 10.3 vs 18.9, Mann-Whitney p=3×10⁻⁶; `analysis_encoding_boxquality.py`),
+and PA train loss floors at ~3.5 vs AP ~2.6 — consistent with susceptibility
+distortion/dropout of the orbit under PA phase encoding.
+
+## 4 · AP salvage deployment (the current deliverable)
+
+`stageB_apply_ap.py` (predict-only, saved AP weights) applied to **all 298
+no-EyeLink AP runs** (MOVIE1/4) on 2026-07-03:
+
+- **295 runs predicted / 163 subjects** (3 skips = the degenerate-box QC-rejects; coverage is final);
+- **233 trusted** at the `euc ≤ 1.6` gate (79%); trusted median r vs C̄ = **0.53**
+  (reference: AP held-out vs C̄ = 0.61); **142/163 subjects** have ≥1 trusted run;
+- per-TR traces: `data/generated/salvage_ap/traces/<subj>_<movie>.parquet`
+  (`gaze_x_dva`, `gaze_y_dva`, `euc_conf`, `trusted`); manifest
+  `salvage_ap/coverage.csv`; dashboard `dash_salvage_apply.html`.
+- Disposition of the 62 untrusted runs is an open decision (release flagged vs `missing`).
+
+## 5 · Topup test — confounded; the clean experiment is the open next step
+
+Challenge (Tomas, 2026-07-08): the PA verdict used raw `unprocessed` EPIs with no
+distortion correction, while SpinEchoFieldMap AP/PA pairs sit unused. Test:
+`topup_pa.sh` (+`b02b0_nosub.cnf`; no subsampling because z=85 is odd; readout
+0.0208 s) on 6 PA MOVIE2 runs → re-extract → predict with the **uncorrected-trained**
+PA model (`topup_reextract_predict.py`, `topup_compare.py` → `dash_topup.html`).
+
+Result: net +0.02 (0.27→0.29) despite eyeball tSNR 10.3→15.3. But the test is
+**confounded by distribution shift** (train uncorrected / eval corrected): topup
+rescued the worst subject (380036: 0.09→0.68) and broke the best (155938:
+0.75→0.13). Also: **PA recovery is bimodal** — 155938 (0.75) and 671855 (0.67)
+recover fine uncorrected — so PA must be gated per-run by `euc`, never blanket-
+discarded. One unexplained case: 209228 corrected prediction all-NaN.
+
+**Open experiment (PRIORITY):** topup-correct all PA GOOD training runs, retrain the
+PA-only model on corrected boxes, evaluate leave-subject-out
+**corrected-on-corrected** vs the uncorrected baseline (0.24). See
+`scripts/stageB_pa_corrected.sh` (runbook; needs the GPU node — `/tank` + FSL are
+not mounted on the analysis host). Decision rule: corrected held-out median
+r ≳ 0.5 → PA is salvageable, extend salvage to MOVIE2/3 (~360 no-EyeLink runs) and
+topup-correct AP too for consistency; ≈ 0.25 → PA stays euc-gated, low-yield.
+**After PA settles: harmonize one approach across both PE directions** (single
+pipeline, consistent correction, one released convention).
+
+## 6 · Side findings (July QC interlude)
+
+- **Validation-clip test-retest** (`analysis_testretest.py`, offline cohort):
+  the four repeats are **not interchangeable** — ISC 0.61→0.54→0.45→0.42
+  (slope −0.068/step, p=1.3×10⁻⁷; 1st-vs-4th Wilcoxon p=9.5×10⁻⁷), dispersion
+  +0.31 dva/step. Gaze individuates with exposure; repeats are not noise-only
+  replications. (Fixed order confounds repetition with time-on-task.) In-scanner
+  EyeLink + deepMReye layers still to fold in.
+- **Registration QC** (`dash_registration.py`): worst-first eyeball-box review;
+  now stale (predates the full-725 run) — regenerate if needed.
+
+## 7 · Open items
+
+1. **PA corrected-on-corrected retrain** (§5) — the gating experiment. → then AP/PA harmonization.
+2. **BEP020 export unwired**: `to_bids_physio` (`src/hcpet/gaze.py`) has zero
+   callers; the released deliverable so far is parquet-only. Blocks Stage D.
+3. **62 untrusted salvage runs**: release flagged or `missing`.
+4. **Flicker ★2** (`decisions_to_review.md`): still the main training-pool limiter
+   (58 subjects); a threshold change regrows labels → retrain → rescore.
+5. `209228` topup NaN unexplained; `stageB_mm` has no saved weights (retrain to
+   re-apply); `dash_registration` stale.

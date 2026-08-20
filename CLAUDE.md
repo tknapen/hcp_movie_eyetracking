@@ -65,8 +65,13 @@ units/coordinate contract** (`src/hcpet/geometry.py` + `src/hcpet/gaze.py`).
 - `TRIALID` (≈1/TR) is the only fMRI sync handle in HCP `.asc`.
 - deepMReye needs the **unprocessed VOLUME EPI** (eyeballs in FOV); CIFTI grayordinates
   will not work. Feasibility (eyeball coverage) is **Gate-0 GO/NO-GO #1**.
-- **HCP 7T projector distance/size is still unknown** → `configs/geometry/hcp.yaml`
-  has placeholders; HCP dva and deepMReye labels are blocked until it is filled in.
+- HCP screen geometry runs on a **working assumption**: 16° tall ⇒ 48 px/deg,
+  linear angular model, square pixels (`configs/geometry/hcp.yaml`). Provisional
+  pending real projector distance/size — see `docs/decisions_to_review.md` ★1.
+- **Phase encoding splits deepMReye performance**: AP runs (MOVIE1/4) reach the
+  paper benchmark (held-out r≈0.82); PA runs (MOVIE2/3) have half the eyeball tSNR
+  and recover poorly — status and the open corrected-retrain experiment in
+  `docs/stageB_production.md`. Always report AP and PA separately.
 
 ### deepMReye env
 

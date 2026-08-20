@@ -58,3 +58,25 @@ img`. **Reflect:** cohort representativeness; which pretrained init (`datasets_1
 ## 10. QA / cleaning thresholds = `configs/qa.yaml` defaults
 valid≥0.70, on-screen≥0.85, interp≤0.30, blink-pad 100/150 ms, interp gaps ≤250 ms, clock
 tol 5 ms. Plan-derived, not tuned to this data. **Reflect:** any you want revisited.
+
+---
+
+*Added on restart (2026-08-20), from the July production phase — details in
+`stageB_production.md`:*
+
+## ★11. Salvage trust gate: `euc ≤ 1.6`, calibrated on held-out GOOD
+The released no-EyeLink AP traces are gated by the model's own predicted error (euc↔accuracy
+corr −0.91 on held-out runs); 1.6 keeps 233/295 runs (79%), trusted median r-vs-C̄ 0.53.
+**Reflect:** is 1.6 the right operating point, and do the 62 untrusted runs ship flagged or as
+`missing`? → `dash_salvage_apply`.
+
+## ★12. PA (MOVIE2/3) disposition — pending the corrected-on-corrected retrain
+The "PA is intrinsically distortion-limited" claim is **unproven** (the topup test was
+confounded by distribution shift; PA recovery is bimodal across subjects). No blanket discard:
+run `scripts/stageB_pa_corrected.sh` (GPU node) and decide on its verdict; PA runs stay
+per-run euc-gated meanwhile. → `dash_topup`, `stageB_production.md` §5.
+
+## 13. Validation-clip repeats are not interchangeable (offline: ISC 0.61→0.42)
+Any analysis pooling the four repeats as identical presentations (ISC noise ceilings, C̄ on
+the validation clip) should model or restrict repeat. **Reflect:** which convention for the
+release. → `dash_testretest`.
