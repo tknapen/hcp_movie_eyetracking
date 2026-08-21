@@ -8,8 +8,11 @@ July runs (logs in `logs/`, dashboards in `results/dashboard/`).
 (MOVIE1/4, held-out median r≈0.82 vs own EyeLink) and the AP salvage recipe is
 **deployed**: 295 of the 298 no-EyeLink AP runs predicted, **233 trusted runs across
 163 subjects** (trusted median r vs C̄ = 0.53), traces in
-`data/generated/salvage_ap/traces/`. **PA runs (MOVIE2/3) are unresolved** — the open
-experiment is a retrain on topup-corrected data (§5).
+`data/generated/salvage_ap/traces/`. **PA (MOVIE2/3): topup correction was tested at full
+cohort scale and does NOT rescue it (§5b, resolved 2026-08-21).** PA recovery is unstable
+per run rather than uniformly distortion-limited; a strict confidence gate
+(`euc ≤ 1.70`) can ship ~30% of PA runs at AP-comparable quality, pending an independent
+validation of that threshold.
 
 ---
 
@@ -81,15 +84,45 @@ rescued the worst subject (380036: 0.09→0.68) and broke the best (155938:
 recover fine uncorrected — so PA must be gated per-run by `euc`, never blanket-
 discarded. One unexplained case: 209228 corrected prediction all-NaN.
 
-**Open experiment (PRIORITY):** topup-correct all PA GOOD training runs, retrain the
-PA-only model on corrected boxes, evaluate leave-subject-out
-**corrected-on-corrected** vs the uncorrected baseline (0.24). See
-`scripts/stageB_pa_corrected.sh` (runbook; needs the GPU node — `/tank` + FSL are
-not mounted on the analysis host). Decision rule: corrected held-out median
-r ≳ 0.5 → PA is salvageable, extend salvage to MOVIE2/3 (~360 no-EyeLink runs) and
-topup-correct AP too for consistency; ≈ 0.25 → PA stays euc-gated, low-yield.
-**After PA settles: harmonize one approach across both PE directions** (single
-pipeline, consistent correction, one released convention).
+## 5b · RESOLVED (2026-08-21): topup does NOT rescue PA
+
+`scripts/stageB_pa_corrected.sh` ran on node230 (the cluster mounts the old `/tank`
+storage at `/research/FGB-CognitivePsychology-Knapen`): **88/88 cohort runs
+topup-corrected, zero failures**, 88 corrected eyeball boxes, 64-run fine-tune with the
+frozen stageB_pa recipe, both arms scored by the same scorer.
+
+| held-out (paired, n=7) | uncorrected | topup-corrected |
+|---|---|---|
+| median r vs own EyeLink | **+0.100** | **+0.036** |
+| mean r | +0.245 | +0.160 |
+
+**Δ = −0.064 → no rescue. Option "adopt topup for PA" is ruled out.**
+
+**The per-run pattern is the more important result.** Recovery churns between arms
+(155938 MOVIE3 0.74→0.03; 671855 MOVIE2 0.67→0.00; 380036 MOVIE2 0.09→0.63; max swing
+0.71), and *within* one arm a subject can have one run locked on and one lost (671855:
+0.67 and 0.10 uncorrected). PA recovery is **unstable per run**, not uniformly
+distortion-limited. Consequence for reading the number: the −0.064 delta sits inside that
+churn, so this supports "correction does not rescue PA" but **not** "correction hurts".
+
+**Deployability — the question that decides what customers get.** A trace is releasable
+only if bad runs can be identified without ground truth:
+
+- corr(euc, accuracy) on held-out runs: **AP −0.71**, PA uncorrected **−0.57**, PA
+  corrected **−0.05**. Correction *destroys* the confidence gate — a second reason to reject it.
+- But a **strict gate on the uncorrected arm works**: `euc ≤ 1.70` selects 3/10 held-out
+  runs, worst-case r = **+0.67**, while the next run up (euc 1.76) is −0.13. Clean
+  separation, ~30% yield at AP-comparable quality. **Caveat: threshold chosen post-hoc on
+  those same 10 runs — needs an independent validation pass before release.**
+- Oracle best-of-both median **+0.63**: most PA runs are recoverable by *some* training,
+  so the ceiling is far above either single arm.
+
+**Next steps, in order:** (1) validate the `euc ≤ 1.70` PA gate on runs that did not choose
+it — this, not more topup, is what stands between us and shipping a PA subset; (2) **seed
+ensemble** — retrain PA several times on the *existing* masks and test whether averaging
+raises accuracy and widens the gate beyond 30% yield (cheap: no topup, no new
+preprocessing); (3) then **harmonize one approach across both PE directions**. Interactive
+evidence: `notebooks/02_pa_decision.py` → `results/dashboard/dash_pa_decision.html`.
 
 ## 6 · Side findings (July QC interlude)
 
@@ -104,7 +137,9 @@ pipeline, consistent correction, one released convention).
 
 ## 7 · Open items
 
-1. **PA corrected-on-corrected retrain** (§5) — the gating experiment. → then AP/PA harmonization.
+1. ~~PA corrected-on-corrected retrain~~ — **done 2026-08-21, topup ruled out (§5b)**.
+   Now: validate the `euc ≤ 1.70` PA gate on independent runs, then the seed-ensemble
+   experiment, then AP/PA harmonization.
 2. **BEP020 export unwired**: `to_bids_physio` (`src/hcpet/gaze.py`) has zero
    callers; the released deliverable so far is parquet-only. Blocks Stage D.
 3. **62 untrusted salvage runs**: release flagged or `missing`.

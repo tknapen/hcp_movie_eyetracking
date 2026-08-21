@@ -70,11 +70,14 @@ corr −0.91 on held-out runs); 1.6 keeps 233/295 runs (79%), trusted median r-v
 **Reflect:** is 1.6 the right operating point, and do the 62 untrusted runs ship flagged or as
 `missing`? → `dash_salvage_apply`.
 
-## ★12. PA (MOVIE2/3) disposition — pending the corrected-on-corrected retrain
-The "PA is intrinsically distortion-limited" claim is **unproven** (the topup test was
-confounded by distribution shift; PA recovery is bimodal across subjects). No blanket discard:
-run `scripts/stageB_pa_corrected.sh` (GPU node) and decide on its verdict; PA runs stay
-per-run euc-gated meanwhile. → `dash_topup`, `stageB_production.md` §5.
+## ★12. PA (MOVIE2/3) disposition — topup RULED OUT (2026-08-21); gate decision open
+The full-cohort corrected-on-corrected experiment (88/88 runs corrected) gave held-out
+median r +0.100 → +0.036: **topup does not rescue PA**, and it destroys the confidence gate
+(corr(euc,accuracy) −0.57 → −0.05). The live question is now the release rule: a strict
+`euc ≤ 1.70` gate on the *uncorrected* PA model ships ~30% of runs at worst-case r ≈ +0.67,
+but that threshold was read off the same 10 runs. **Reflect:** validate the gate on
+independent runs and ship ~30% of PA, or ship PA as `missing` until the seed-ensemble
+experiment reports? → `dash_pa_decision`, `stageB_production.md` §5b.
 
 ## 13. Validation-clip repeats are not interchangeable (offline: ISC 0.61→0.42)
 Any analysis pooling the four repeats as identical presentations (ISC noise ceilings, C̄ on
