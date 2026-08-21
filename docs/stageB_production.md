@@ -171,11 +171,38 @@ release gate removes exactly those 10.
 `scripts/stageB_regfix_pilot.py` tests it on 7 mis-placed PA runs with known recovery,
 writing to `data/generated/regfix_pilot/` so production masks are untouched.
 
-**Next steps:** (1) add the placement gate to the release **now** (cheap, already computed,
-fixes shipped data); (2) finish the registration pilot; if placement improves, re-extract
-the cohort with the richer transform and retrain — this plausibly recovers the ~230
-mis-placed PA runs and makes AP/PA harmonization straightforward; (3) re-run the
-salvage apply and validation on the re-extracted boxes.
+### Pilot result (2026-08-21): the fix works, and it is safe
+
+`scripts/stageB_regfix_pilot.py` re-extracted with `transforms=['Affine','Affine','SyNAggro']`;
+scored by `scripts/analysis_regfix_pilot.py`:
+
+| | before (Similarity) | after (Affine+SyNAggro) |
+|---|---|---|
+| mis-placed PA runs repaired | — | **7 / 7** |
+| already-good AP runs preserved | — | **3 / 3** (edge_frac stays 0.000) |
+| median `edge_frac` (all 10) | 0.161 | **0.001** |
+| median balance | 0.771 | 0.853 |
+
+Visually decisive: the production boxes show no recognisable orbits; the re-extracted ones
+show two compact symmetric eyeballs in every case. Cost ~250 s/run (vs ~160 s for
+Similarity).
+
+**Still unproven:** that a repaired box *recovers gaze*. The evidence predicts it strongly
+(PA runs that happen to be well-placed already recover at r≈0.73), but confirming it needs
+a retrain on re-extracted boxes — predicting with the current model would repeat the
+distribution-shift mistake of §5b.
+
+**Next steps:**
+1. **Add the placement gate to the release now** — `edge_frac ≤ 0.05` beside the `euc`
+   gate; drops the 10 wrong runs already shipped. Cheap, already computed (decision ★★13).
+2. **Re-extract the cohort**: `scripts/stageB_reextract_all.py` (resumable, parallel,
+   writes to `data/generated/stageB_all_syn/`, production masks untouched) — 725 runs,
+   ~4.2 h at 12-way parallelism.
+3. **Retrain AP and PA** on the re-extracted boxes and re-validate leave-subject-out; the
+   test is whether PA held-out recovery moves from ~0.10 toward the ~0.73 that well-placed
+   PA runs already achieve.
+4. **Re-run the salvage apply** on the new boxes and re-issue coverage; then AP/PA
+   harmonization is simply one pipeline with one correct registration.
 
 ## 6 · Side findings (July QC interlude)
 
