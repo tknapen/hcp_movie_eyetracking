@@ -197,20 +197,38 @@ def _(mo, pad, pairs, result):
 @app.cell
 def _(mo):
     mo.md("""
-    ## What the result actually shows — instability, not distortion
+    ## ⚠️ The cause, found 2026-08-21: the eyeball box is mis-placed
 
-    Correction did not rescue PA, but the *per-run* pattern (slopegraph above) is the
-    finding: recovery churns violently between the two arms. **155938 MOVIE3 goes
-    0.74 → 0.03 while 380036 MOVIE2 goes 0.09 → 0.63.** Within a single arm the same
-    subject can have one run locked on and one lost (671855: 0.67 and 0.10, uncorrected).
-    PA recovery behaves like a coin-flip per run in *both* arms — so the deficit is not
-    a fixed geometric distortion that correction removes.
+    The per-run churn above (155938 MOVIE3 0.74 → 0.03; 380036 MOVIE2 0.09 → 0.63) is not
+    model instability, and the PA deficit is not a property of PA data. **It is a
+    registration failure**, found by QA-ing the extracted boxes themselves
+    (`hcpet.regqa`, `results/dashboard/dash_regqa.html`).
 
-    That matters more for shipping than the median does. A trace is only releasable if we
-    can tell good runs from bad **without** ground truth. That is exactly what makes the AP
-    pipeline deployable — its `euc` confidence predicts accuracy strongly enough to drop the
-    bad runs (that is how the 233 trusted AP salvage runs were selected). Below: the same
-    test for PA, with each panel's correlation computed live.
+    deepMReye registers each run to its template with a **linear `Similarity` transform**
+    and then cuts a **fixed** box in template space. When that registration is slightly
+    off, the box clips the orbit — it still contains bright tissue, still trains, still
+    produces confident output, and the existing `nonzero_frac ≥ 0.05` gate never notices.
+    `edge_frac` (share of eyeball-bright voxels touching the box boundary) measures it.
+
+    - **AP boxes are well-placed 89% of the time; PA boxes only 32%.**
+    - **Causal, tested within AP alone so encoding cannot confound:** AP salvage runs with a
+      placed box score median r = **+0.531** vs the normative trace; clipped ones **+0.021**
+      (n=295, Mann-Whitney p = 6e-17).
+    - **It explains the encoding gap:** PA runs *with* a placed box recover at median
+      r = **+0.73**, close to AP's +0.82. PA runs with a clipped box give +0.09.
+    - **It explains this topup experiment:** correction does not fix placement (median
+      edge_frac 0.086 → 0.084; it repaired 8 runs and broke 11). It merely re-rolled
+      marginal registrations — exactly the churn seen in the slopegraph.
+    - The failure is systematic, not random: the eyeball mass spills over the **z_hi** face
+      (0.149 of bright voxels vs 0.004 when well-placed).
+
+    **We never tried the documented remedy.** Every extraction used the default
+    `transforms=None`; deepMReye's own source says to use
+    `transforms=['Affine','Affine','SyNAggro']` when registration fails QC.
+    `scripts/stageB_regfix_pilot.py` is testing that on 7 mis-placed PA runs.
+
+    The `euc` analysis below still matters for release gating — but read it knowing that
+    `euc` is blind to mis-placement, which is why 10 clipped runs shipped as *trusted*.
     """)
     return
 
@@ -297,18 +315,20 @@ def _(delta_txt, deploy, mo, stakes):
     trace at all**. (For scale: the deployed AP salvage contributes
     {stakes["ap_salvage_trusted"]} trusted runs across {stakes["ap_salvage_subjects"]} subjects.)
 
-    | option | status after this experiment | consequence |
+    | option | status | consequence |
     |---|---|---|
-    | **A — adopt topup for PA** | ❌ **ruled out** | no rescue ({delta_txt} on the paired held-out median); ~12 h/cohort of compute for nothing. Do not put topup in the PA pipeline on current evidence. |
-    | **B — ship PA `missing`** | ✅ **safe fallback** | MOVIE2/3 deepMReye traces not released; EyeLink-GOOD PA runs still ship as Tier 1. Correct, but gives up recoverable data. |
-    | **C — strict euc gate on *uncorrected* PA** | ⭐ **most promising — my recommendation** | `euc ≤ 1.70` ships ~30% of PA runs with worst-case r ≈ +0.67. Needs one validation pass on runs that did not pick the threshold before it can be released. |
-    | **D — seed ensemble** | 🔬 **the upside experiment** | oracle best-of-both {deploy["oracle_best_of_both"]:+.2f} says most PA runs are recoverable by *some* training. Retrain PA several times on the **existing** masks and test whether averaging raises accuracy and widens the gate beyond 30% yield. Cheap: no topup, no new preprocessing. |
+    | **A — adopt topup for PA** | ❌ **ruled out** | no rescue ({delta_txt} on the paired held-out median), and it does not fix the actual cause (box placement). |
+    | **E — fix the registration** | ⭐⭐ **the real fix — do this first** | re-extract with `transforms=['Affine','Affine','SyNAggro']` (deepMReye's own documented remedy, never tried). If placement rates approach AP's 89%, PA becomes usable at r≈0.73 — roughly **{stakes["pa_runs_without_any_trace"]} MOVIE2/3 runs** currently without any trace. Pilot running on 7 mis-placed runs. |
+    | **F — add a placement gate to the release** | ⭐⭐ **do regardless, immediately** | `edge_frac ≤ 0.05` alongside the `euc` gate. On the shipped AP salvage it removes **10 of 233 trusted runs** whose traces are ~0 accuracy. Cheap, already computed for every run. |
+    | **B — ship PA `missing`** | ✅ interim | correct but concedes data that E may recover; revisit after the pilot. |
+    | **C — strict euc gate on PA** | ⚠️ superseded | `euc ≤ 1.70` shipping ~30% of PA is roughly the ~32% that happen to be well-placed — i.e. it was a *proxy* for placement. Gate on placement directly instead. |
+    | **D — seed ensemble** | 🔬 later | worth revisiting only after registration is fixed; the oracle bound {deploy["oracle_best_of_both"]:+.2f} likely reflects which arm happened to register, not training seed. |
 
     Under every option the **release contract** holds: each trace carries per-TR
     `source`/`quality`; a missing PA trace ships as `missing`, never imputed
-    (`docs/data_access_plan.md`). **The AP side is unaffected** — it stays the deployed
-    pipeline, and the AP/PA harmonization step is now conditional on D succeeding rather
-    than on adopting topup everywhere.
+    (`docs/data_access_plan.md`). **The AP side needs the F re-gate too** — 4% of what we
+    already released is wrong — and AP/PA harmonization becomes natural once both
+    encodings share one *correct* registration.
     """)
     return
 

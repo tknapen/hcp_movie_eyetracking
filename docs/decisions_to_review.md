@@ -64,6 +64,12 @@ tol 5 ms. Plan-derived, not tuned to this data. **Reflect:** any you want revisi
 *Added on restart (2026-08-20), from the July production phase — details in
 `stageB_production.md`:*
 
+## ★★13. Release gate must include box placement — 10 shipped runs are wrong (2026-08-21)
+`euc` is blind to a mis-placed eyeball box. Of the 233 AP runs released as trusted, **10 have
+a clipped box and ~0 accuracy** vs C̄. Adding `edge_frac ≤ 0.05` (`hcpet.regqa`) removes
+exactly those. **Reflect:** approve adding the placement gate to the release criteria and
+re-issuing the AP salvage coverage table. → `dash_regqa`, `stageB_production.md` §5c.
+
 ## ★11. Salvage trust gate: `euc ≤ 1.6`, calibrated on held-out GOOD
 The released no-EyeLink AP traces are gated by the model's own predicted error (euc↔accuracy
 corr −0.91 on held-out runs); 1.6 keeps 233/295 runs (79%), trusted median r-vs-C̄ 0.53.

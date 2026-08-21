@@ -4,6 +4,11 @@ Covers the 2026-07-01 → 07-08 production phase (after `stageB_gonogo2.md`). Wr
 2026-08-20 when the project restarted after a pause; every number below is from the
 July runs (logs in `logs/`, dashboards in `results/dashboard/`).
 
+> **Read §5c first (2026-08-21).** The PA deficit is a **registration failure** — the
+> eyeball box clips the orbit in 68% of PA runs — not a property of PA data. That
+> supersedes the "PA is distortion-limited" framing below, and it means 10 already-released
+> AP runs are wrong. §§1–5b are kept as the record of how we got there.
+
 **Bottom line:** deepMReye works at the paper benchmark on **AP-encoded runs**
 (MOVIE1/4, held-out median r≈0.82 vs own EyeLink) and the AP salvage recipe is
 **deployed**: 295 of the 298 no-EyeLink AP runs predicted, **233 trusted runs across
@@ -123,6 +128,54 @@ ensemble** — retrain PA several times on the *existing* masks and test whether
 raises accuracy and widens the gate beyond 30% yield (cheap: no topup, no new
 preprocessing); (3) then **harmonize one approach across both PE directions**. Interactive
 evidence: `notebooks/02_pa_decision.py` → `results/dashboard/dash_pa_decision.html`.
+
+## 5c · ROOT CAUSE (2026-08-21): the eyeball box is mis-placed — a registration failure
+
+Tomas flagged mis-registered boxes in the eyeball dashboards. QA-ing all 813 extracted
+boxes (`src/hcpet/regqa.py`, `scripts/analysis_regqa.py`,
+`results/dashboard/dash_regqa.html`) found the cause of the PA deficit — and it is not PA.
+
+**Mechanism.** deepMReye registers each run to its template with a linear `Similarity`
+transform, then cuts a **fixed** box in template space. A slightly-off registration clips
+the orbit: the box still holds bright tissue, still trains, still emits confident
+predictions, and the only existing gate (`nonzero_frac ≥ 0.05`) never notices. `edge_frac`
+— the share of eyeball-bright voxels touching the box boundary — measures it.
+
+| | AP | PA |
+|---|---|---|
+| boxes well-placed (`edge_frac ≤ 0.05`) | **89%** (319/360) | **32%** (108/338) |
+| median `edge_frac` | 0.002 | 0.110 |
+
+**Causal, tested within AP alone so phase encoding cannot confound:** AP salvage runs with
+a placed box score median r = **+0.531** vs the normative trace; clipped ones **+0.021**
+(n=295, Mann-Whitney **p = 6×10⁻¹⁷**; corr(edge_frac, r) = −0.59).
+
+**It explains the encoding gap.** PA runs *with* a placed box recover at median r = **+0.73**
+(n=3), close to AP's +0.82 (n=11); PA runs with a clipped box give +0.09 (n=7).
+corr(edge_frac, recovery) = −0.81 over the 21 labelled runs.
+
+**It explains §5b.** Topup does not fix placement (median edge_frac 0.086 → 0.084; repaired
+8 runs, broke 11). It only re-rolled marginal registrations — the churn that §5b read as
+per-run instability. The topup verdict stands; its *interpretation* was wrong.
+
+**The failure is systematic**: the eyeball mass spills over the **z_hi** face (0.149 of
+bright voxels vs 0.004 when well-placed), i.e. a consistent offset, not random noise.
+
+**Product impact: 10 of the 233 AP runs released as trusted have clipped boxes** and ~0
+accuracy against C̄ — `euc` is blind to mis-placement. Adding `edge_frac ≤ 0.05` to the
+release gate removes exactly those 10.
+
+**The remedy was documented all along and never used.** Every extraction ran
+`run_participant` with default `transforms=None`. deepMReye's own source comments:
+*"If registration fails quality check, try ... transforms=['Affine', 'Affine', 'SyNAggro']"*.
+`scripts/stageB_regfix_pilot.py` tests it on 7 mis-placed PA runs with known recovery,
+writing to `data/generated/regfix_pilot/` so production masks are untouched.
+
+**Next steps:** (1) add the placement gate to the release **now** (cheap, already computed,
+fixes shipped data); (2) finish the registration pilot; if placement improves, re-extract
+the cohort with the richer transform and retrain — this plausibly recovers the ~230
+mis-placed PA runs and makes AP/PA harmonization straightforward; (3) re-run the
+salvage apply and validation on the re-extracted boxes.
 
 ## 6 · Side findings (July QC interlude)
 
