@@ -31,6 +31,14 @@ MASK_DIRS = [
 WEIGHTS = "data/generated/deepmreye_weights/datasets_1to6.h5"
 NTR = {"MOVIE1": 921, "MOVIE2": 918, "MOVIE3": 915, "MOVIE4": 901}
 EPOCHS = int(os.environ.get("HCPET_MM_EPOCHS", "10"))  # 5x the data -> fewer epochs converge; ~4h
+# Everything stochastic here is global-state random: deepMReye's create_holdout_generators
+# shuffles the run list with np.random, and the augmentation draws from it too. Without a
+# seed, two nominally-identical trainings differ in their 85/15 split AND every draw, so an
+# A/B comparison of two arms confounds the manipulation with retrain noise (docs §5b).
+SEED = int(os.environ.get("HCPET_MM_SEED", "0"))
+# Opt-in: reuse an existing dataset_train + fine-tuned weights and only redo the predictions
+# (for resuming a run that died after training but during the predict loop). Never automatic.
+PREDICT_ONLY = os.environ.get("HCPET_MM_PREDICT_ONLY") == "1"
 
 
 def _mask(base: str) -> Path | None:
@@ -79,26 +87,47 @@ def main() -> int:
     heldout = [r for r in rows if r["role"] == "heldout_good"]
     salvage = [r for r in rows if r["role"] == "salvage_noeyelink"]
 
-    tr_ok = _build(train_runs, TRAIN_DS, dummy_label=False)
+    import random as _random
+
+    import tensorflow as tf
+
+    _random.seed(SEED)
+    # legacy global seeding is REQUIRED: deepMReye's generators call np.random.* directly,
+    # so a local Generator would not make their shuffle/augmentation reproducible.
+    np.random.seed(SEED)  # noqa: NPY002
+    tf.random.set_seed(SEED)
+    print(f"seed={SEED} (train/val split and augmentation are reproducible)", flush=True)
+
+    weights_path = MM / "model_inference.weights.h5"
+    if PREDICT_ONLY and weights_path.is_file() and list(TRAIN_DS.glob("*.npz")):
+        print("PREDICT-ONLY: reusing existing dataset_train and fine-tuned weights", flush=True)
+        tr_ok = [p.stem for p in TRAIN_DS.glob("*.npz")]
+    else:
+        tr_ok = _build(train_runs, TRAIN_DS, dummy_label=False)
     print(f"\ntraining runs pooled: {len(tr_ok)} (from all movies)", flush=True)
     opts = model_opts.get_opts()
     opts["epochs"] = EPOCHS
     gens = data_generator.create_holdout_generators([f"{TRAIN_DS}/"], train_split=0.85)
     ((x_batch, _y), _) = next(gens[0])
     model, model_inference = architecture.create_standard_model(x_batch.shape[1:], opts)
-    model_inference.load_weights(WEIGHTS, by_name=True, skip_mismatch=True)
-    print(f"fine-tuning from datasets_1to6.h5 for {EPOCHS} epochs ...", flush=True)
-    model, model_inference = train.train_model(
-        dataset="hcpet_mm", generators=gens, opts=opts, models=(model, model_inference), verbose=0
-    )
-
-    try:
-        model_inference.save_weights(
-            str(MM / "model_inference.weights.h5")
-        )  # for predict-only reuse
-        print(f"saved model weights -> {MM / 'model_inference.weights.h5'}", flush=True)
-    except Exception as exc:
-        print(f"  (weight save failed: {exc})", flush=True)
+    if PREDICT_ONLY and weights_path.is_file():
+        model_inference.load_weights(str(weights_path))
+        print(f"loaded fine-tuned weights <- {weights_path}", flush=True)
+    else:
+        model_inference.load_weights(WEIGHTS, by_name=True, skip_mismatch=True)
+        print(f"fine-tuning from datasets_1to6.h5 for {EPOCHS} epochs ...", flush=True)
+        model, model_inference = train.train_model(
+            dataset="hcpet_mm",
+            generators=gens,
+            opts=opts,
+            models=(model, model_inference),
+            verbose=0,
+        )
+        try:
+            model_inference.save_weights(str(weights_path))  # for predict-only reuse
+            print(f"saved model weights -> {weights_path}", flush=True)
+        except Exception as exc:
+            print(f"  (weight save failed: {exc})", flush=True)
 
     ho_ok = _build(heldout, EVAL_DS, dummy_label=False)
     sv_ok = _build(salvage, EVAL_DS, dummy_label=True)

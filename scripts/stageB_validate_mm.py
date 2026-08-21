@@ -3,11 +3,14 @@
 Scores the multi-movie fine-tune's predictions against the per-movie offline C̄:
   - held-out GOOD : pred-vs-own-A+ (accuracy) and pred-vs-C̄, plus the A+-vs-C̄ ceiling
   - salvage       : pred-vs-C̄ (the deliverable), reported WITH the model's euc confidence
-Tests whether euc predicts accuracy (the deployable gate) and whether pooling all four movies
-(121 runs) beats the 24-run MOVIE2 result (salvage r≈0.02, held-out vs A+ ≈0.29).
-Writes results/dashboard/dash_salvage.html.
+Tests whether euc predicts accuracy (the deployable gate). Scores whichever arm HCPET_MM_DIR
+points at and writes <arm>/validation_mm.csv plus an HTML page at HCPET_MM_OUT.
 
     uv run python scripts/stageB_validate_mm.py
+    HCPET_MM_DIR=data/generated/stageB_pa_syn \\
+      HCPET_MM_OUT=results/dashboard/dash_pa_syn.html \\
+      HCPET_MM_PRIOR=data/generated/stageB_pa/validation_mm.csv \\
+      uv run python scripts/stageB_validate_mm.py
 """
 
 import base64
@@ -28,11 +31,35 @@ MM = Path(os.environ.get("HCPET_MM_DIR", "data/generated/stageB_mm"))
 OUT_HTML = Path(os.environ.get("HCPET_MM_OUT", "results/dashboard/dash_salvage.html"))
 LABELS = Path("data/generated/labels_all")
 NTR = {"MOVIE1": 921, "MOVIE2": 918, "MOVIE3": 915, "MOVIE4": 901}
-PRIOR = {
-    "salvage_cbar": 0.016,
-    "heldout_aplus": 0.289,
-    "ceiling": 0.624,
-}  # the 24-run MOVIE2 result
+# Baseline the page compares against. Defaults to the 24-run MOVIE2 result this scorer was
+# first written for; point HCPET_MM_PRIOR at another arm's validation_mm.csv to compare
+# against THAT (e.g. the Similarity arm when scoring a re-registered one), or set it to
+# "none" to drop the comparison entirely rather than assert an unrelated number.
+PRIOR = {"salvage_cbar": 0.016, "heldout_aplus": 0.289, "ceiling": 0.624}
+PRIOR_LABEL = "24-run MOVIE2"
+_prior_env = os.environ.get("HCPET_MM_PRIOR", "")
+if _prior_env.lower() == "none":
+    PRIOR, PRIOR_LABEL = {}, ""
+elif _prior_env and Path(_prior_env).is_file():
+    _b = pl.read_csv(_prior_env, infer_schema_length=None)
+
+    def _bmean(role: str, key: str) -> float:
+        if key not in _b.columns:
+            return float("nan")
+        v = (
+            _b.filter(pl.col("role") == role)[key]
+            .cast(pl.Float64, strict=False)
+            .drop_nulls()
+            .to_numpy()
+        )
+        return float(np.nanmean(v)) if v.size else float("nan")
+
+    PRIOR = {
+        "salvage_cbar": _bmean("salvage_noeyelink", "r_cbar"),
+        "heldout_aplus": _bmean("heldout_good", "r_aplus"),
+        "ceiling": _bmean("heldout_good", "ceil"),
+    }
+    PRIOR_LABEL = str(Path(_prior_env).parent.name)
 
 
 def _r(a, b, m):
@@ -132,12 +159,13 @@ def main() -> int:
     cols = ["#2ca02c" if r["euc"] <= thr else "#d62728" for r in sv_s]
     ax.bar(xs, [r["r_cbar"] for r in sv_s], color=cols)
     ax.axhline(ceil, ls="--", c="green", label=f"A+ vs C̄ ceiling ({ceil:.2f})")
-    ax.axhline(
-        PRIOR["salvage_cbar"],
-        ls=":",
-        c="gray",
-        label=f"prior 24-run salvage ({PRIOR['salvage_cbar']:.2f})",
-    )
+    if PRIOR and np.isfinite(PRIOR.get("salvage_cbar", float("nan"))):
+        ax.axhline(
+            PRIOR["salvage_cbar"],
+            ls=":",
+            c="gray",
+            label=f"{PRIOR_LABEL} salvage ({PRIOR['salvage_cbar']:.2f})",
+        )
     ax.axhline(0, c="k", lw=0.5)
     ax.set_xticks(list(xs))
     ax.set_xticklabels([r["subject"] for r in sv_s], fontsize=8)
@@ -146,32 +174,41 @@ def main() -> int:
     ax.legend(fontsize=8)
     fig2_html = _fig(fig2)
 
-    def arrow(now, was):
-        return f"<b>{now:.3f}</b> <span style='color:#888'>(was {was:.3f})</span>"
+    def arrow(now, key):
+        was = PRIOR.get(key, float("nan")) if PRIOR else float("nan")
+        if not np.isfinite(was):
+            return f"<b>{now:.3f}</b>"
+        return f"<b>{now:.3f}</b> <span style='color:#888'>({PRIOR_LABEL}: {was:.3f})</span>"
 
-    html = f"""<html><head><meta charset="utf-8"><title>Multi-movie salvage</title>
+    html = f"""<html><head><meta charset="utf-8"><title>{MM.name} — salvage validation</title>
 <style>body{{font-family:sans-serif;max-width:1050px;margin:2em auto;line-height:1.5}}
 .big{{font-size:19px;font-weight:700}}</style></head><body>
-<h1>Salvage, retested at scale — all four movies, {len(df.filter(pl.col("role") == "train")) + len(ho)}-run pool</h1>
-<p>Power test after the 24-run MOVIE2 model gave salvage r≈0.02: fine-tune on GOOD runs pooled from all
-four movies (leave-subject-out), predict held-out GOOD + the same 8 no-EyeLink salvage subjects.</p>
-<p class="big">Salvage vs C̄: {arrow(sv_cbar, PRIOR["salvage_cbar"])} &nbsp;|&nbsp;
-held-out vs A+: {arrow(ho_aplus, PRIOR["heldout_aplus"])} &nbsp;|&nbsp; ceiling {ceil:.2f}</p>
+<h1>{MM.name}: leave-subject-out validation, {len(df.filter(pl.col("role") == "train")) + len(ho)}-run pool</h1>
+<p>Fine-tune on GOOD runs (leave-subject-out), predict held-out GOOD + the no-EyeLink salvage
+subjects. Boxes read from <code>{MM}</code>.</p>
+<p class="big">Salvage vs C̄: {arrow(sv_cbar, "salvage_cbar")} &nbsp;|&nbsp;
+held-out vs A+: {arrow(ho_aplus, "heldout_aplus")} &nbsp;|&nbsp; ceiling {ceil:.2f}</p>
 <p>Confidence gate: on held-out GOOD, euc predicts accuracy at <b>corr={euc_acc:+.2f}</b>
 (low euc ⇒ accurate). Confident salvage subjects (euc≤{thr:.2f}, n={len(sv_conf)}) vs C̄: <b>{sv_cbar_conf:.3f}</b>.</p>
 <h2>1 · Confidence predicts accuracy (held-out)</h2>{fig1_html}
 <h2>2 · Salvage vs C̄, by confidence</h2>{fig2_html}
-<p style="color:#888">Per-run numbers: data/generated/stageB_mm/validation_mm.csv. Held-out {len(ho)} runs,
+<p style="color:#888">Per-run numbers: {MM}/validation_mm.csv. Held-out {len(ho)} runs,
 salvage {len(sv)}. dva, +y up, scored on movie-content TRs.</p></body></html>"""
     OUT_HTML.write_text(html)
+    _p = (
+        f" | baseline({PRIOR_LABEL}) salvage {PRIOR['salvage_cbar']:.3f}"
+        f" heldout {PRIOR['heldout_aplus']:.3f}"
+        if PRIOR
+        else ""
+    )
     print(
-        f"salvage vs C̄ = {sv_cbar:.3f} (was {PRIOR['salvage_cbar']:.3f}) | "
-        f"held-out vs A+ = {ho_aplus:.3f} (was {PRIOR['heldout_aplus']:.3f}) | ceiling {ceil:.3f}"
+        f"[{MM.name}] salvage vs C̄ = {sv_cbar:.3f} | "
+        f"held-out vs A+ = {ho_aplus:.3f} | ceiling {ceil:.3f}{_p}"
     )
     print(
         f"euc->accuracy corr = {euc_acc:+.2f} | confident salvage (n={len(sv_conf)}) vs C̄ = {sv_cbar_conf:.3f}"
     )
-    print("-> results/dashboard/dash_salvage.html")
+    print(f"-> {OUT_HTML}")
     return 0
 
 

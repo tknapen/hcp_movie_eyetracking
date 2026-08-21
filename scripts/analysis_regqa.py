@@ -20,7 +20,11 @@ from hcpet import regqa
 
 OUT = Path("data/generated/regqa")
 # stageB_all holds the full cohort; the corrected arm is scanned separately and tagged.
-SOURCES = {"uncorrected": "stageB_all", "topup_corrected": "stageB_pa_corr/masks"}
+SOURCES = {
+    "uncorrected": "stageB_all",  # production, linear Similarity registration
+    "reregistered": "stageB_all_syn",  # Affine + SyNAggro re-extraction
+    "topup_corrected": "stageB_pa_corr/masks",
+}
 
 
 def main(argv: list[str]) -> int:

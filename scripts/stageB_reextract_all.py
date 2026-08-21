@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import shutil
 import sys
 import time
 from multiprocessing import Pool
@@ -54,7 +55,13 @@ def enumerate_epis(encoding: str | None) -> list[Path]:
 
 
 def _extract(epi_str: str) -> tuple[str, str, float]:
-    """One run, in a worker process. Templates are loaded per worker (see _init)."""
+    """One run, in a worker process. Templates are loaded per worker (see _init).
+
+    deepMReye writes its ~88 MB pickle in place and non-atomically, so a job killed mid-dump
+    leaves a truncated file that ``is_file()`` would forever treat as done. Each run is
+    therefore done in its own scratch dir and published with ``os.replace`` (atomic on the
+    same filesystem), mask LAST — the resume sentinel never exists half-written.
+    """
     from deepmreye import preprocess
 
     epi = Path(epi_str)
@@ -62,14 +69,25 @@ def _extract(epi_str: str) -> tuple[str, str, float]:
     t0 = time.time()
     if (OUT / f"mask_{base}.p").is_file():
         return base, "skip", 0.0
-    link = OUT / epi.name
+    work = OUT / ".work" / base
     try:
+        work.mkdir(parents=True, exist_ok=True)
+        link = work / epi.name
         if not link.exists():
             link.symlink_to(epi.resolve())
         preprocess.run_participant(str(link), *_MASKS_CACHE, transforms=TRANSFORMS)
-        status = "ok" if (OUT / f"mask_{base}.p").is_file() else "no_pickle"
+        made = work / f"mask_{base}.p"
+        if not made.is_file():
+            return base, "no_pickle", time.time() - t0
+        report = work / f"report_{base}.html"
+        if report.is_file():
+            report.replace(OUT / f"report_{base}.html")
+        made.replace(OUT / f"mask_{base}.p")  # published last
+        status = "ok"
     except Exception as exc:
         status = f"error:{type(exc).__name__}"
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     return base, status, time.time() - t0
 
 

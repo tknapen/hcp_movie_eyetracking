@@ -57,8 +57,11 @@ def load_validation(dirname: str) -> pl.DataFrame | None:
     if not path.is_file():
         return None
     table = pl.read_csv(path, infer_schema_length=None)
+    # cast only the columns present: an arm whose held-out runs all dropped out has no
+    # r_aplus/ceil column at all, and polars raises rather than ignoring the missing name.
+    numeric = [c for c in ("euc", "r_cbar", "r_aplus", "ceil") if c in table.columns]
     return table.with_columns(
-        pl.col("euc", "r_cbar", "r_aplus", "ceil").cast(pl.Float64, strict=False),
+        *[pl.col(c).cast(pl.Float64, strict=False) for c in numeric],
         pl.col("movie").replace_strict(ENC, default="?").alias("encoding"),
         pl.col("subject").cast(pl.String),
     )
