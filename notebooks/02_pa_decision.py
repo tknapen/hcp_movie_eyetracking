@@ -195,13 +195,99 @@ def _(mo, pad, pairs, result):
 
 
 @app.cell
-def _(pad):
-    stakes = pad.pa_stakes()
-    return (stakes,)
+def _(mo):
+    mo.md("""
+    ## What the result actually shows — instability, not distortion
+
+    Correction did not rescue PA, but the *per-run* pattern (slopegraph above) is the
+    finding: recovery churns violently between the two arms. **155938 MOVIE3 goes
+    0.74 → 0.03 while 380036 MOVIE2 goes 0.09 → 0.63.** Within a single arm the same
+    subject can have one run locked on and one lost (671855: 0.67 and 0.10, uncorrected).
+    PA recovery behaves like a coin-flip per run in *both* arms — so the deficit is not
+    a fixed geometric distortion that correction removes.
+
+    That matters more for shipping than the median does. A trace is only releasable if we
+    can tell good runs from bad **without** ground truth. That is exactly what makes the AP
+    pipeline deployable — its `euc` confidence predicts accuracy strongly enough to drop the
+    bad runs (that is how the 233 trusted AP salvage runs were selected). Below: the same
+    test for PA, with each panel's correlation computed live.
+    """)
+    return
 
 
 @app.cell
-def _(mo, stakes):
+def _(pad, val_corr, val_mm, val_pa):
+    fig_gate = pad.fig_gate_strength(val_mm, val_pa, val_corr)
+    fig_gate
+    return
+
+
+@app.cell
+def _(pad, pairs, val_corr, val_mm, val_pa):
+    deploy = pad.deployability(val_mm, val_pa, val_corr, pairs)
+    stakes = pad.pa_stakes()
+    return deploy, stakes
+
+
+@app.cell
+def _(deploy, mo):
+    mo.md(f"""
+    **The confidence gate does not transfer to PA.** corr(euc, accuracy):
+    AP **{deploy["ap_gate"]:+.2f}** (deployed pipeline) · PA uncorrected
+    **{deploy["pa_uncorrected_gate"]:+.2f}** · PA corrected **{deploy["pa_corrected_gate"]:+.2f}**.
+    The AP number is what a *usable* gate looks like. Correction **destroys** what gate PA had
+    ({deploy["pa_uncorrected_gate"]:+.2f} → {deploy["pa_corrected_gate"]:+.2f}) — another
+    reason not to adopt it. But look at the middle panel before concluding PA is hopeless:
+    its three accurate runs are exactly its three most-confident runs. The sweep below asks
+    whether a *strict* gate could ship them.
+
+    **But the signal is there.** Taking the better arm per run — an *oracle* we cannot
+    actually implement — gives median **{deploy["oracle_best_of_both"]:+.2f}**, far above
+    either arm alone. Most PA runs are recoverable by *some* training; we just cannot
+    identify which one succeeded. That points at seed/ensemble instability rather than
+    missing information in the data, and it is the cheapest remaining lever (all corrected
+    and uncorrected masks already exist — no more topup needed).
+
+    ⚠️ **Read the median delta with care.** n={deploy["paired_n"]} paired held-out runs,
+    one training run per arm, and per-run swings up to **{deploy["max_run_swing"]:.2f}**. That
+    supports "correction does not *rescue* PA" (a rescue would be large and consistent); it
+    does **not** support "correction hurts" — that delta is well inside the churn.
+    """)
+    return
+
+
+@app.cell
+def _(pad, val_pa):
+    sweep = pad.gate_sweep(val_pa, [1.70, 1.75, 1.80, 1.90, 2.00])
+    sweep
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md("""
+    **A strict gate on the *uncorrected* PA model does work — at low yield.** At
+    `euc ≤ 1.70` it selects 3 of 10 held-out runs and the **worst** one it lets through is
+    r = +0.67 — comparable to AP quality. The next run up (euc 1.76) is r = -0.13, so the
+    separation is clean, not a gradual trade-off. On the corrected arm no threshold
+    separates anything.
+
+    ⚠️ This threshold was read off the same 10 runs it is evaluated on, so the *yield*
+    (~30%) and the exact cut are provisional — they need confirming on runs that did not
+    choose them. That validation, not more topup, is the thing standing between us and
+    shipping a PA subset.
+    """)
+    return
+
+
+@app.cell
+def _(result):
+    delta_txt = "delta pending" if result is None else f"Δ {result['delta']:+.3f}"
+    return (delta_txt,)
+
+
+@app.cell
+def _(delta_txt, deploy, mo, stakes):
     mo.md(f"""
     ## The decisions (yours)
 
@@ -211,17 +297,18 @@ def _(mo, stakes):
     trace at all**. (For scale: the deployed AP salvage contributes
     {stakes["ap_salvage_trusted"]} trusted runs across {stakes["ap_salvage_subjects"]} subjects.)
 
-    | option | trigger | consequence |
+    | option | status after this experiment | consequence |
     |---|---|---|
-    | **A — adopt topup for PA** | corrected-on-corrected Δ > +0.15 | add topup to the PA pipeline; train a corrected PA model; extend salvage to MOVIE2/3; **harmonize**: topup-correct AP too, so both encodings share one pipeline and one convention |
-    | **B — PA per-run euc-gated** | Δ ≈ 0 (deficit is not distortion) | keep uncorrected PA, release only runs passing the euc confidence gate (the bimodal good tail); MOVIE2/3 coverage stays sparse and is *honestly flagged* — never filled with a fake trace |
-    | **C — intermediate** | correction helps some runs, not the median | per-run best-of-both gated by euc; more bookkeeping, decide only with the per-run slopegraph above in hand |
+    | **A — adopt topup for PA** | ❌ **ruled out** | no rescue ({delta_txt} on the paired held-out median); ~12 h/cohort of compute for nothing. Do not put topup in the PA pipeline on current evidence. |
+    | **B — ship PA `missing`** | ✅ **safe fallback** | MOVIE2/3 deepMReye traces not released; EyeLink-GOOD PA runs still ship as Tier 1. Correct, but gives up recoverable data. |
+    | **C — strict euc gate on *uncorrected* PA** | ⭐ **most promising — my recommendation** | `euc ≤ 1.70` ships ~30% of PA runs with worst-case r ≈ +0.67. Needs one validation pass on runs that did not pick the threshold before it can be released. |
+    | **D — seed ensemble** | 🔬 **the upside experiment** | oracle best-of-both {deploy["oracle_best_of_both"]:+.2f} says most PA runs are recoverable by *some* training. Retrain PA several times on the **existing** masks and test whether averaging raises accuracy and widens the gate beyond 30% yield. Cheap: no topup, no new preprocessing. |
 
     Under every option the **release contract** holds: each trace carries per-TR
     `source`/`quality`; a missing PA trace ships as `missing`, never imputed
-    (`docs/data_access_plan.md`). Related open calls that interact: the euc ≤ 1.6
-    operating point (★11) and the 62 untrusted AP runs (★11), and whether corrected-arm
-    adoption triggers re-emitting AP salvage after harmonization.
+    (`docs/data_access_plan.md`). **The AP side is unaffected** — it stays the deployed
+    pipeline, and the AP/PA harmonization step is now conditional on D succeeding rather
+    than on adopting topup everywhere.
     """)
     return
 
@@ -230,13 +317,13 @@ def _(mo, stakes):
 def _(mo):
     mo.md("""
     ---
-    *Provenance: uncorrected arms `data/generated/stageB_mm|stageB_pa/validation_mm.csv`
-    (scored 2026-08-20 with the frozen scorer); box quality
-    `data/generated/encoding_boxquality.parquet`; 6-run test
+    *Provenance: uncorrected arms `data/generated/stageB_mm|stageB_pa/validation_mm.csv`;
+    box quality `data/generated/encoding_boxquality.parquet`; 6-run predict-only test
     `data/generated/topup_test/topup_compare.csv`; corrected arm
-    `data/generated/stageB_pa_corr/` (in progress). Experiment log
-    `logs/stageB_pa_corr_*.log`; design `docs/stageB_production.md` §5;
-    runbook `scripts/stageB_pa_corrected.sh`.*
+    `data/generated/stageB_pa_corr/validation_mm.csv` (88/88 runs topup-corrected,
+    64-run fine-tune, completed 2026-08-21). Both arms scored with the same frozen
+    scorer on movie-content TRs. Experiment log `logs/stageB_pa_corr_*.log`; design
+    `docs/stageB_production.md` §5; runbook `scripts/stageB_pa_corrected.sh`.*
     """)
     return
 

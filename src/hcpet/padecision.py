@@ -149,6 +149,118 @@ def verdict(pairs: pl.DataFrame | None) -> dict[str, object] | None:
     }
 
 
+def _gate_corr(val: pl.DataFrame | None, encoding: str | None = None) -> tuple[float, int]:
+    """corr(euc, accuracy) on held-out runs — how well confidence SELECTS good runs."""
+    if val is None:
+        return float("nan"), 0
+    held = val.filter((pl.col("role") == "heldout_good") & pl.col("r_aplus").is_finite())
+    if encoding is not None:
+        held = held.filter(pl.col("encoding") == encoding)
+    euc, acc = held["euc"].to_numpy(), held["r_aplus"].to_numpy()
+    if acc.size < 4:
+        return float("nan"), int(acc.size)
+    return float(np.corrcoef(euc, acc)[0, 1]), int(acc.size)
+
+
+def deployability(
+    val_mm: pl.DataFrame | None,
+    val_pa: pl.DataFrame | None,
+    val_corr: pl.DataFrame | None,
+    pairs: pl.DataFrame | None,
+) -> dict[str, object]:
+    """Can PA traces be SHIPPED? Needs either high accuracy or a working confidence gate.
+
+    The AP pipeline is deployable because ``euc`` predicts accuracy strongly (corr ~ -0.9),
+    so bad runs can be dropped. These numbers say whether PA has any such handle.
+    """
+    ap_gate, ap_n = _gate_corr(val_mm, "AP")
+    unc_gate, unc_n = _gate_corr(val_pa)
+    cor_gate, cor_n = _gate_corr(val_corr)
+    oracle = float("nan")
+    spread_max = float("nan")
+    if pairs is not None:
+        best = np.maximum(pairs["r_aplus_uncorr"].to_numpy(), pairs["r_aplus_corr"].to_numpy())
+        oracle = float(np.median(best))
+        spread_max = float(
+            np.max(np.abs(pairs["r_aplus_corr"].to_numpy() - pairs["r_aplus_uncorr"].to_numpy()))
+        )
+    return {
+        "paired_n": 0 if pairs is None else pairs.height,
+        "ap_gate": ap_gate,
+        "ap_gate_n": ap_n,
+        "pa_uncorrected_gate": unc_gate,
+        "pa_uncorrected_gate_n": unc_n,
+        "pa_corrected_gate": cor_gate,
+        "pa_corrected_gate_n": cor_n,
+        "oracle_best_of_both": oracle,
+        "max_run_swing": spread_max,
+    }
+
+
+def fig_gate_strength(
+    val_mm: pl.DataFrame, val_pa: pl.DataFrame, val_corr: pl.DataFrame | None
+) -> Figure:
+    """Does confidence (euc) identify the good runs? It must, for a trace to be shippable."""
+    panels = [
+        ("AP pipeline (deployed)", val_mm.filter(pl.col("encoding") == "AP"), COL["AP"]),
+        ("PA uncorrected", val_pa, COL["PA"]),
+        ("PA topup-corrected", val_corr, COL["corrected"]),
+    ]
+    fig, axes = plt.subplots(1, 3, figsize=(12.4, 3.9), sharey=True)
+    for ax, (title, val, color) in zip(axes, panels, strict=True):
+        if val is None:
+            ax.set_title(f"{title}\n(not available)", fontsize=10)
+            _style(ax)
+            continue
+        held = val.filter((pl.col("role") == "heldout_good") & pl.col("r_aplus").is_finite())
+        euc, acc = held["euc"].to_numpy(), held["r_aplus"].to_numpy()
+        corr = float(np.corrcoef(euc, acc)[0, 1]) if acc.size > 3 else float("nan")
+        ax.scatter(euc, acc, s=44, color=color, alpha=0.85, edgecolors="white", linewidths=1.2)
+        ax.axhline(0.3, ls=":", lw=1, color=COL["muted"])
+        ax.set_xlabel("euc (predicted error)")
+        ax.set_title(f"{title}\ncorr = {corr:+.2f}  (n={acc.size})", fontsize=10)
+        _style(ax)
+    axes[0].set_ylabel("accuracy: r vs own EyeLink")
+    fig.suptitle(
+        "Can confidence pick out the good runs? Strong negative corr = yes (shippable)",
+        fontsize=11.5,
+    )
+    fig.tight_layout()
+    return fig
+
+
+def gate_sweep(val: pl.DataFrame | None, thresholds: list[float] | None = None) -> pl.DataFrame:
+    """Yield/accuracy of a strict euc gate — would confidence let us ship a PA subset?
+
+    ``min_r`` is the number that matters for a release: it is the worst trace a customer
+    would receive under that threshold.
+    """
+    cols = ["euc_max", "n_selected", "n_total", "median_r", "min_r"]
+    if val is None:
+        return pl.DataFrame(schema=dict.fromkeys(cols, pl.Float64))
+    held = val.filter((pl.col("role") == "heldout_good") & pl.col("r_aplus").is_finite())
+    euc, acc = held["euc"].to_numpy(), held["r_aplus"].to_numpy()
+    if acc.size == 0:
+        return pl.DataFrame(schema=dict.fromkeys(cols, pl.Float64))
+    if thresholds is None:
+        thresholds = [round(float(t), 2) for t in np.quantile(euc, [0.2, 0.3, 0.4, 0.5, 0.7])]
+    rows = []
+    for t in sorted(set(thresholds)):
+        sel = euc <= t
+        if not sel.any():
+            continue
+        rows.append(
+            {
+                "euc_max": float(t),
+                "n_selected": int(sel.sum()),
+                "n_total": int(acc.size),
+                "median_r": float(np.median(acc[sel])),
+                "min_r": float(acc[sel].min()),
+            }
+        )
+    return pl.DataFrame(rows)
+
+
 def pa_stakes() -> dict[str, object]:
     """What a working PA model unlocks, from the materialized tables."""
     pa_epis = len(list((GEN / "stageB_all").glob("mask_*_PA.p")))
