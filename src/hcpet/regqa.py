@@ -143,12 +143,23 @@ def _one(path: Path) -> dict[str, object]:
 
 
 def scan(paths: Iterable[Path], jobs: int = 12) -> pl.DataFrame:
-    """Metrics for many masks, in parallel. Returns one row per mask."""
+    """Metrics for many masks, in parallel. Returns one row per mask.
+
+    Falls back to a serial pass when a process pool cannot be started — importing
+    ``__main__`` fails for callers run from stdin (``python - <<EOF``, notebooks), and a
+    slow scan beats a crash.
+    """
     paths = list(paths)
     if not paths:
         return pl.DataFrame()
-    with ProcessPoolExecutor(max_workers=jobs) as pool:
-        rows = list(pool.map(_one, paths, chunksize=4))
+    if jobs <= 1:
+        rows = [_one(p) for p in paths]
+    else:
+        try:
+            with ProcessPoolExecutor(max_workers=jobs) as pool:
+                rows = list(pool.map(_one, paths, chunksize=4))
+        except (OSError, EOFError, RuntimeError):
+            rows = [_one(p) for p in paths]
     table = pl.DataFrame(rows)
     return table.with_columns(
         pl.col("movie").replace_strict(ENC, default="?").alias("encoding"),
