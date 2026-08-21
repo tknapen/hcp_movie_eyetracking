@@ -31,9 +31,11 @@
 # plus per-run logs/topup_<subj>_<movie>.log.
 #
 # Tunables (env):
-#   HCPET_TOPUP_JOBS  parallel topup jobs (CPU-bound, ~45 min/run)      [8]
-#   HCPET_PREP_JOBS   parallel deepMReye extraction procs (~2.7min/run) [1]
-#   HCPET_MM_EPOCHS   fine-tune epochs (stageB_pa used 10)              [10]
+#   HCPET_TOPUP_JOBS      parallel topup jobs (CPU-bound, ~45 min/run)      [8]
+#   HCPET_PREP_JOBS       parallel deepMReye extraction procs (~2.7min/run) [1]
+#   HCPET_MM_EPOCHS       fine-tune epochs (stageB_pa used 10)              [10]
+#   HCPET_GPU_MIN_FREE_MB free VRAM stage 4 needs before it starts          [10000]
+#   HCPET_GPU_WAIT_MIN    max minutes to wait for that capacity             [120]
 #
 # Cost: stage 1 ~82 new runs x ~45min / 8 jobs ≈ 8 h and ~420 GB transient in
 # data/generated/topup_test/ (topup_pa.sh hardcodes that root; 9.7 TB free as
@@ -55,6 +57,8 @@ TOPUP=data/generated/topup_test              # topup_pa.sh hardcodes this root
 COHORT_SRC=$PA/cohort.csv                    # the exact cohort stageB_pa trained on
 NJOBS=${HCPET_TOPUP_JOBS:-8}
 PREP_JOBS=${HCPET_PREP_JOBS:-1}
+GPU_MIN_FREE_MB=${HCPET_GPU_MIN_FREE_MB:-10000}   # the fine-tune OOM'd with 8.7 GB free
+GPU_WAIT_MIN=${HCPET_GPU_WAIT_MIN:-120}           # max minutes to wait for a free-enough GPU
 export HCPET_MM_EPOCHS=${HCPET_MM_EPOCHS:-10}   # stageB_pa recipe (logs/stageB_pa.log)
 
 mkdir -p logs "$CORR/epi" "$CORR/masks" results/dashboard
@@ -180,9 +184,26 @@ import stageB_production_mm as m
 m.MASK_DIRS = [Path(os.environ["HCPET_MM_DIR"]) / "masks"]   # corrected boxes ONLY
 raise SystemExit(m.main())
 PY
-  # default to GPU 0 — GPU 1 may be in use by other lab jobs on this node
+  # This node's GPUs are shared with other lab jobs, so never hardcode one:
+  # take the emptiest at launch, and wait for capacity rather than OOM-ing
+  # (the 2026-08-20 run died here when two jobs landed on the pinned GPU 0).
+  local gpu free waited=0
+  while :; do
+    gpu=$(nvidia-smi --query-gpu=index,memory.free --format=csv,noheader,nounits |
+            sort -t, -k2 -nr | head -1 | cut -d, -f1 | tr -d ' ')
+    free=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits -i "$gpu")
+    [ "${free:-0}" -ge "$GPU_MIN_FREE_MB" ] && break
+    if [ "$waited" -ge "$GPU_WAIT_MIN" ]; then
+      echo "   WARNING: best GPU $gpu has only ${free} MiB free after ${waited} min — attempting anyway"
+      break
+    fi
+    echo "   waiting for GPU capacity: best is GPU $gpu with ${free} MiB free (need $GPU_MIN_FREE_MB); ${waited}/${GPU_WAIT_MIN} min"
+    sleep 180
+    waited=$((waited + 3))
+  done
+  echo "   training on GPU $gpu (${free} MiB free)"
   HCPET_MM_DIR="$CORR" HCPET_MM_COHORT="$CORR/cohort.csv" \
-    CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}" \
+    CUDA_VISIBLE_DEVICES="$gpu" \
     pixi run -e deepmreye python "$CORR/_train_corr.py"
   local rc=$?
   [ "$rc" -eq 0 ] || { echo "   stage 4 FAILED (rc=$rc)"; return 1; }
