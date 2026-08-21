@@ -178,10 +178,15 @@ scored by `scripts/analysis_regfix_pilot.py`:
 
 | | before (Similarity) | after (Affine+SyNAggro) |
 |---|---|---|
+| well-placed, all 13 piloted runs | 4 / 13 | **13 / 13** |
 | mis-placed PA runs repaired | — | **7 / 7** |
-| already-good AP runs preserved | — | **3 / 3** (edge_frac stays 0.000) |
-| median `edge_frac` (all 10) | 0.161 | **0.001** |
-| median balance | 0.771 | 0.853 |
+| already-good AP runs preserved | — | **4 / 4** (edge_frac stays 0.000) |
+| median `edge_frac` | 0.128 | **0.000** |
+
+It even rescues total extraction failures: **783462 MOVIE1** was degenerate
+(`nonzero_frac` 0.000 — one of the 3 runs the salvage apply could not predict at all) and
+comes back as a clean box (`nonzero_frac` 0.573, `edge_frac` 0.000, balance 0.87).
+**412528 MOVIE4**, one of the 10 wrongly-shipped trusted runs, goes 0.066 → 0.000.
 
 Visually decisive: the production boxes show no recognisable orbits; the re-extracted ones
 show two compact symmetric eyeballs in every case. Cost ~250 s/run (vs ~160 s for
