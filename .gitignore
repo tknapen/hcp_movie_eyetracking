@@ -40,3 +40,9 @@ experiment/movs/
 
 # --- os ---
 .DS_Store
+
+# --- marimo export cache ---
+notebooks/__marimo__/
+
+# --- macOS resource forks (share is mounted on Macs too) ---
+._*
