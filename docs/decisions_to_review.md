@@ -64,6 +64,17 @@ tol 5 ms. Plan-derived, not tuned to this data. **Reflect:** any you want revisi
 *Added on restart (2026-08-20), from the July production phase — details in
 `stageB_production.md`:*
 
+## ★★14. The `euc` confidence gate was RETIRED from the release (2026-08-22)
+`euc ≤ 1.6` came from the old AP model and does not transfer to the harmonized one: the
+scale shifted (old median 1.39 → pooled 1.69 AP / 1.94 PA) and, once registration was fixed,
+`euc` stopped predicting quality — corr(euc, r-vs-C̄) = **+0.007** AP / **+0.013** PA (was
+−0.34), with median quality flat across every threshold (0.520 at ≤1.6, 0.528 at ≤2.6).
+Keeping it would have discarded ~75% of runs for no measurable gain. The release now gates on
+**placement alone**, the signal validated against ground truth; `euc` ships as an advisory
+per-TR channel. **Reflect:** accept placement-only gating, or do you want a second
+quality signal before release (e.g. an r-vs-C̄ floor — noting that conflates idiosyncratic
+viewing with error)? → `dash_salvage_all`.
+
 ## ★★13. Release gate must include box placement — 10 shipped runs are wrong (2026-08-21)
 `euc` is blind to a mis-placed eyeball box. Of the 233 AP runs released as trusted, **10 have
 a clipped box and ~0 accuracy** vs C̄. Adding `edge_frac ≤ 0.05` (`hcpet.regqa`) removes

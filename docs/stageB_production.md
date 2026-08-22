@@ -4,7 +4,7 @@ Covers the 2026-07-01 → 07-08 production phase (after `stageB_gonogo2.md`). Wr
 2026-08-20 when the project restarted after a pause; every number below is from the
 July runs (logs in `logs/`, dashboards in `results/dashboard/`).
 
-> **RESOLVED (2026-08-22) — read §5c first.** The PA deficit was a **registration failure**:
+> **RESOLVED & RELEASED (2026-08-22) — read §5c (cause) and §5d (release).** The PA deficit was a **registration failure**:
 > deepMReye's default linear registration clipped the orbit in 68% of PA runs. Re-extracting
 > the cohort with `transforms=['Affine','Affine','SyNAggro']` lifted PA box placement from
 > 32% to 94.5% and **PA held-out recovery from r=0.10 to r=0.70** — PA is now usable, and
@@ -251,15 +251,44 @@ because there is little bad left for it to predict — **placement, not `euc`, i
 primary quality control**. And two salvage subjects (130518, 145834) also contribute
 training runs, so their salvage scores are not subject-blind.
 
+## 5d · RELEASED (2026-08-22): harmonized model, all encodings, BEP020 derivative
+
+**Harmonized.** One pooled model on all four movies (121 training runs vs 54+67) matches the
+per-encoding pair within tolerance — AP 0.832 → 0.815, PA 0.704 → 0.697
+(`analysis_harmonize_compare.py`). **The AP/PA split is retired**; `stageB_mm_syn` is the
+single production model, one registration, one convention.
+
+**Applied everywhere.** `stageB_apply_all.py` predicted all 580 runs lacking a Stage-A GOOD
+label, both encodings, from the re-registered boxes: 560 predicted, 20 refused by placement.
+
+**Release gate changed, on evidence (decision ★★14).** `euc ≤ 1.6` was inherited from the old
+AP model and does not transfer: the scale shifted (median 1.39 → 1.69 AP / 1.94 PA) and, with
+registration fixed, `euc` stopped predicting quality (corr with r-vs-C̄ = +0.007 AP / +0.013
+PA, was −0.34; median quality flat from 0.520 at ≤1.6 to 0.528 at ≤2.6). It would have
+discarded ~75% of runs for nothing. **The gate is placement alone** — the signal validated
+against ground truth — with `euc` published as an advisory per-TR channel.
+
+**The derivative** (`data/derivatives/hcpet-gaze`, 40 MB, 709 physio pairs):
+
+| source | AP | PA | total |
+|---|---|---|---|
+| `eyelink_inscanner` (Tier 1) | 65 | 80 | **145** |
+| `deepmreye` (Tier 2) | 297 | 263 | **560** |
+| `missing` (withheld) | 1 | 19 | **20** |
+
+**705 runs released across 184 subjects; 165 subjects have all four movies.** Coverage is
+denominated against every run that *has* a box, so a rejected run appears as `missing` with
+its reason instead of vanishing. C̄ ships under `reference/` as a stimulus-level derivative,
+never as a per-subject fill-in.
+
 **Next steps:**
-1. **Re-run the salvage apply** on the re-registered boxes with the AP-syn weights, gate on
-   `edge_frac ≤ 0.05` **and** `euc`, and re-issue coverage — this replaces the released
-   traces, including the 10 wrong ones (decision ★★13).
-2. **Extend salvage to PA (MOVIE2/3)**, which is now justified: ~360 no-EyeLink PA runs
-   become candidates at PA held-out r ≈ 0.70.
-3. **Harmonize AP/PA** — one pipeline, one registration, one convention; the encoding split
-   was an artefact of the registration failure, not a property of the data.
-4. Emit the BEP020 derivative from the re-registered traces (the Stage-D handoff).
+1. Stage D can start — the derivative is the handoff (`docs/data_access_plan.md` phase 2:
+   build `hcpet.access` over it).
+2. Graded Tier-1 confidence: the released EyeLink confidence is binary (valid/invalid per
+   TR) because it comes from a cached median trace; plumb the per-TR valid fraction through
+   from Stage A.
+3. Revisit the flicker-cleaner thresholds (★2) — they still cap the Tier-1 pool at 58
+   subjects, and a change there would regrow labels and justify a retrain.
 
 ## 6 · Side findings (July QC interlude)
 
