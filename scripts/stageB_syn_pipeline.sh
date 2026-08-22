@@ -153,6 +153,33 @@ PY
 stage3() { train_one AP "$AP_NEW"; }
 stage4() { train_one PA "$PA_NEW"; }
 
+# ---------------------------------------------------------------- stage 6 ----
+# HARMONIZE. The AP/PA split existed only because registration failed on PA; with that
+# fixed there is no reason to keep two models. Train ONE pooled model on all four movies
+# and check it matches the per-encoding pair — if it does, it becomes the single production
+# model (more training data, one pipeline, one convention). The cohort is the union of the
+# two frozen cohorts, so the leave-subject-out split is unchanged and still comparable.
+MM_NEW=data/generated/stageB_mm_syn
+
+stage6() {
+  echo "-- stage 6: harmonized pooled model (all four movies) --"
+  mkdir -p "$MM_NEW"
+  if [ ! -f "$MM_NEW/cohort.csv" ]; then
+    { head -1 "$AP_NEW/cohort.csv"; tail -n +2 -q "$AP_NEW/cohort.csv" "$PA_NEW/cohort.csv" | sort -u; } \
+      > "$MM_NEW/cohort.csv" || return 1
+  fi
+  ln -sfn cohort.csv "$MM_NEW/cohort_mm.csv"
+  echo "   pooled cohort: $(( $(wc -l < "$MM_NEW/cohort.csv") - 1 )) rows (union of the frozen AP + PA cohorts)"
+  train_one POOLED "$MM_NEW"
+}
+
+stage7() {
+  echo "-- stage 7: validate the pooled model and compare with the per-encoding pair --"
+  HCPET_MM_DIR="$MM_NEW" HCPET_MM_OUT=results/dashboard/dash_mm_syn.html \
+    HCPET_MM_PRIOR=none uv run python scripts/stageB_validate_mm.py || return 1
+  uv run python scripts/analysis_harmonize_compare.py || return 1
+}
+
 # ---------------------------------------------------------------- stage 5 ----
 stage5() {
   echo "-- stage 5: validate + compare old vs new registration --"
@@ -178,8 +205,8 @@ stage5() {
 if [ $# -eq 0 ]; then set -- 1 2 3 4 5; fi
 for st in "$@"; do
   case "$st" in
-    1) stage1 ;; 2) stage2 ;; 3) stage3 ;; 4) stage4 ;; 5) stage5 ;;
-    *) echo "unknown stage '$st' (use 1 2 3 4 5)"; exit 2 ;;
+    1) stage1 ;; 2) stage2 ;; 3) stage3 ;; 4) stage4 ;; 5) stage5 ;; 6) stage6 ;; 7) stage7 ;;
+    *) echo "unknown stage '$st' (use 1 2 3 4 5 6 7)"; exit 2 ;;
   esac
   rc=$?
   [ "$rc" -eq 0 ] || { echo "== stage $st FAILED (rc=$rc) — stopping =="; exit "$rc"; }
