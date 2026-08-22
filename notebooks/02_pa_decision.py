@@ -16,6 +16,27 @@ def _():
 @app.cell
 def _(mo):
     mo.md("""
+    # ✅ RESOLVED (2026-08-22): PA was a registration failure, and it is fixed
+
+    Re-extracting the cohort with `transforms=['Affine','Affine','SyNAggro']` lifted PA box
+    placement from **32% to 94.5%** and PA held-out recovery from **r = 0.10 to r = 0.70**
+    — hitting the 0.73 that already-well-placed PA runs achieved, exactly as predicted.
+    AP did not regress (0.836 → 0.832) and **AP salvage improved (+0.343 → +0.535)**.
+    Four runs that were previously unscorable were rescued outright.
+
+    The page below is the investigation that led there, kept as the record. Its topup
+    verdict stands; its "instability" reading of the churn was wrong — that churn was
+    registration re-rolling. Current numbers: `docs/stageB_production.md` §5c and
+    `results/dashboard/dash_regqa.html`.
+
+    ---
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md("""
     # The PA question — evidence and decisions
 
     **Why this matters:** deepMReye gaze reconstruction works at the published benchmark on

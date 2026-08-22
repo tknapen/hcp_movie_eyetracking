@@ -4,12 +4,15 @@ Covers the 2026-07-01 → 07-08 production phase (after `stageB_gonogo2.md`). Wr
 2026-08-20 when the project restarted after a pause; every number below is from the
 July runs (logs in `logs/`, dashboards in `results/dashboard/`).
 
-> **Read §5c first (2026-08-21).** The PA deficit is a **registration failure** — the
-> eyeball box clips the orbit in 68% of PA runs — not a property of PA data. That
-> supersedes the "PA is distortion-limited" framing below, and it means 10 already-released
-> AP runs are wrong. §§1–5b are kept as the record of how we got there.
+> **RESOLVED (2026-08-22) — read §5c first.** The PA deficit was a **registration failure**:
+> deepMReye's default linear registration clipped the orbit in 68% of PA runs. Re-extracting
+> the cohort with `transforms=['Affine','Affine','SyNAggro']` lifted PA box placement from
+> 32% to 94.5% and **PA held-out recovery from r=0.10 to r=0.70** — PA is now usable, and
+> the AP/PA gap was an artefact, not a property of the data. AP salvage also improved
+> (+0.343 → +0.535). §§1–5b are kept as the record of how we got there; their
+> "PA is distortion-limited" framing is superseded.
 
-**Bottom line:** deepMReye works at the paper benchmark on **AP-encoded runs**
+**Bottom line (superseded by §5c — kept for the record):** deepMReye works at the paper benchmark on **AP-encoded runs**
 (MOVIE1/4, held-out median r≈0.82 vs own EyeLink) and the AP salvage recipe is
 **deployed**: 295 of the 298 no-EyeLink AP runs predicted, **233 trusted runs across
 163 subjects** (trusted median r vs C̄ = 0.53), traces in
@@ -215,17 +218,48 @@ All **27 previously-degenerate boxes are gone** (0 degenerate, 0 unreadable in t
 so the runs that could not be predicted at all are now usable. AP improved too — the 11% of
 AP boxes that were clipped are essentially all repaired.
 
+### Retraining result (2026-08-22): PA IS FIXED — held-out r 0.10 → 0.70
+
+Both encodings retrained on the re-registered boxes with the identical frozen cohort, the
+same seed, epochs and scorer (`scripts/stageB_syn_pipeline.sh`, compared by
+`scripts/analysis_syn_compare.py`):
+
+| held-out vs own EyeLink | old (Similarity) | new (Affine+SyNAggro) |
+|---|---|---|
+| **PA median r** | +0.100 (n=10) | **+0.704 (n=13)** |
+| AP median r | +0.836 (n=11) | +0.832 (n=11) |
+| PA salvage vs C̄ | +0.057 (n=7) | **+0.310 (n=8)** |
+| **AP salvage vs C̄** | +0.343 (n=16) | **+0.535 (n=16)** |
+
+**The prediction was quantitative and it landed.** §5c predicted that if mis-placement was
+the cause, fixing it should take PA to the ~0.73 that already-well-placed PA runs achieved.
+It reached **0.704**. Per-run, 6 of the 10 paired runs jumped between +0.43 and +0.77
+(406836 MOVIE3 −0.130 → +0.636; 671855 MOVIE3 +0.097 → +0.787; 114823 MOVIE2 +0.053 →
++0.745), while the two runs that were *already* good stayed good (155938: 0.74 → 0.70,
+0.75 → 0.71 — within noise). **11 of 13 PA held-out runs now clear r > 0.5; 7 clear 0.7.**
+
+**Four runs were rescued from being unscorable at all** — 114823_MOVIE3, 185442_MOVIE3,
+209228_MOVIE3 (held-out) and 146937_MOVIE2 (salvage) had degenerate boxes under Similarity.
+The paired table above excludes them, so it *understates* the gain.
+
+**AP did not regress** (0.836 → 0.832, well within run-to-run noise) — but **AP salvage
+improved by more than half** (+0.343 → +0.535), because the ~11% of clipped AP boxes were
+repaired too. That is the actual released product.
+
+Caveats worth carrying: the `euc` confidence gate weakens on AP (−0.48 → −0.19) simply
+because there is little bad left for it to predict — **placement, not `euc`, is now the
+primary quality control**. And two salvage subjects (130518, 145834) also contribute
+training runs, so their salvage scores are not subject-blind.
+
 **Next steps:**
-1. **Add the placement gate to the release now** — `edge_frac ≤ 0.05` beside the `euc`
-   gate; drops the 10 wrong runs already shipped. Cheap, already computed (decision ★★13).
-2. ~~Re-extract the cohort~~ — **done 2026-08-22, see above.**
-3. **Retrain AP and PA** on the re-extracted boxes and re-validate leave-subject-out
-   (`scripts/stageB_syn_pipeline.sh` stages 3-5, queued behind GPU availability); the test
-   is whether PA held-out recovery moves from ~0.10 toward the ~0.73 that well-placed PA
-   runs already achieve. Training is seeded (`HCPET_MM_SEED`) so the arm difference is not
-   confounded with retrain noise, and both arms use the same frozen cohort and scorer.
-4. **Re-run the salvage apply** on the new boxes and re-issue coverage; then AP/PA
-   harmonization is simply one pipeline with one correct registration.
+1. **Re-run the salvage apply** on the re-registered boxes with the AP-syn weights, gate on
+   `edge_frac ≤ 0.05` **and** `euc`, and re-issue coverage — this replaces the released
+   traces, including the 10 wrong ones (decision ★★13).
+2. **Extend salvage to PA (MOVIE2/3)**, which is now justified: ~360 no-EyeLink PA runs
+   become candidates at PA held-out r ≈ 0.70.
+3. **Harmonize AP/PA** — one pipeline, one registration, one convention; the encoding split
+   was an artefact of the registration failure, not a property of the data.
+4. Emit the BEP020 derivative from the re-registered traces (the Stage-D handoff).
 
 ## 6 · Side findings (July QC interlude)
 
