@@ -4,8 +4,9 @@ The Stage-B -> Stage-D handoff, and what external users actually receive. Applie
 source-selection cascade from docs/data_dictionary.md per subject x movie:
 
   Tier 1  eyelink_inscanner  — a Stage-A GOOD in-scanner EyeLink trace
-  Tier 2  deepmreye          — a salvaged prediction that passes BOTH release gates
-                               (box well-placed AND model confident)
+  Tier 2  deepmreye          — a salvaged prediction whose eyeball box passes the
+                               PLACEMENT gate (the signal validated against ground truth);
+                               `euc` rides along as an advisory per-TR confidence channel
   else    the run is NOT written; it is recorded as `missing` in the coverage manifest.
           A normative/center-bias fill-in is forbidden — a missing trace must look missing.
 
@@ -17,6 +18,7 @@ it is a stimulus property and must never be mistaken for a subject's own gaze.
 
 from __future__ import annotations
 
+import csv
 import json
 import subprocess
 import sys
@@ -34,7 +36,9 @@ SALVAGE = GEN / "salvage_syn" / "traces"
 CBAR = GEN / "cbar"
 NTR = {"MOVIE1": 921, "MOVIE2": 918, "MOVIE3": 915, "MOVIE4": 901}
 ENC = {"MOVIE1": "AP", "MOVIE2": "PA", "MOVIE3": "PA", "MOVIE4": "AP"}
-TRUSTED_EUC = 1.6
+#: Advisory only — `euc` is a model-specific scale and stopped predicting quality once
+#: registration was fixed (see scripts/dash_salvage_all.py ADVISORY_EUC).
+ADVISORY_EUC = 1.6
 DEFAULT_OUT = Path("data/derivatives/hcpet-gaze")
 
 
@@ -86,7 +90,7 @@ def tier1_runs() -> dict[tuple[str, str], Path]:
 
 
 def tier2_runs() -> dict[tuple[str, str], Path]:
-    """Salvaged deepMReye traces that pass both release gates."""
+    """Salvaged deepMReye traces (gate applied per-run via the ``trusted`` column)."""
     out = {}
     if not SALVAGE.is_dir():
         return out
@@ -94,6 +98,28 @@ def tier2_runs() -> dict[tuple[str, str], Path]:
         subject, movie = path.stem.split("_")
         out[(subject, movie)] = path
     return out
+
+
+def candidate_runs() -> set[tuple[str, str]]:
+    """Every run with an extracted eyeball box — the honest denominator for coverage."""
+    table = GEN / "regqa" / "placement.csv"
+    if not table.is_file():
+        return set()
+    with table.open(newline="") as fh:
+        return {(r["subject"], r["movie"]) for r in csv.DictReader(fh)}
+
+
+def rejection_reasons() -> dict[tuple[str, str], str]:
+    """Why a run never produced a prediction, from the apply manifest."""
+    manifest = GEN / "salvage_syn" / "applied.csv"
+    if not manifest.is_file():
+        return {}
+    with manifest.open(newline="") as fh:
+        return {
+            (r["subject"], r["movie"]): r["status"]
+            for r in csv.DictReader(fh)
+            if r.get("status", "").startswith("reject")
+        }
 
 
 def main(argv: list[str]) -> int:
@@ -106,12 +132,23 @@ def main(argv: list[str]) -> int:
         "CoordinateSystem": "screen-centred degrees of visual angle, +x right, +y up",
         "ReleaseGates": {
             "placement_edge_frac_max": regqa.EDGE_FRAC_GATE,
-            "confidence_euc_max": TRUSTED_EUC,
+            "confidence_euc_advisory": ADVISORY_EUC,
+            "Description": (
+                "A run is released when its eyeball box is well-placed (edge_frac <= "
+                "placement_edge_frac_max). `euc` is published per-TR as advisory confidence, "
+                "not applied as a gate: it is model-specific and, once registration was "
+                "fixed, no longer predicts trace quality."
+            ),
         },
     }
 
     t1, t2 = tier1_runs(), tier2_runs()
-    all_keys = sorted(set(t1) | set(t2))
+    # The denominator is every run that HAS an eyeball box, not just the ones that produced
+    # a trace: runs rejected before prediction (mis-placed box) must appear as `missing`
+    # with a reason, or a user cannot tell "failed QC" from "never attempted".
+    all_runs = candidate_runs()
+    reasons = rejection_reasons()
+    all_keys = sorted(all_runs | set(t1) | set(t2))
     rows = []
     written = 0
 
@@ -146,6 +183,20 @@ def main(argv: list[str]) -> int:
                 }
             )
             written += 1
+            continue
+
+        if (subject, movie) not in t2:  # never predicted — rejected upfront
+            rows.append(
+                {
+                    "subject": subject,
+                    "movie": movie,
+                    "encoding": ENC[movie],
+                    "source": "missing",
+                    "quality": reasons.get((subject, movie), "not_predicted"),
+                    "released": False,
+                    "n_tr": 0,
+                }
+            )
             continue
 
         trace = pl.read_parquet(t2[(subject, movie)])

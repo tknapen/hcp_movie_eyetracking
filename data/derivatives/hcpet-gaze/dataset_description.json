@@ -1,0 +1,24 @@
+{
+  "Name": "HCP 7T movie gaze (hcpet)",
+  "BIDSVersion": "1.9.0",
+  "DatasetType": "derivative",
+  "GeneratedBy": [
+    {
+      "Name": "hcpet",
+      "Version": "b1c286e-dirty",
+      "Description": "In-scanner EyeLink (Tier 1) and deepMReye-reconstructed (Tier 2) gaze on the 1 Hz TR grid, in degrees of visual angle."
+    }
+  ],
+  "SourceDatasets": [
+    {
+      "Name": "HCP 7T movie-watching (unprocessed)"
+    }
+  ],
+  "HowToAcknowledge": "Cite the hcpet pipeline and the deepMReye method paper.",
+  "ReleaseGates": {
+    "placement_edge_frac_max": 0.05,
+    "confidence_euc_advisory": 1.6,
+    "Description": "A run is released when its eyeball box is well-placed (edge_frac <= placement_edge_frac_max). `euc` is published per-TR as advisory confidence, not applied as a gate: it is model-specific and, once registration was fixed, no longer predicts trace quality."
+  },
+  "GeneratedOn": "2026-08-22"
+}

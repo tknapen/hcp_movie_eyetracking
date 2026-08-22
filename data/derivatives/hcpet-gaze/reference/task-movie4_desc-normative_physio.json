@@ -1,0 +1,52 @@
+{
+  "SamplingFrequency": 1.0,
+  "StartTime": 0.0,
+  "Columns": [
+    "timestamp",
+    "x_coordinate",
+    "y_coordinate",
+    "confidence",
+    "source",
+    "segment"
+  ],
+  "RecordedEye": "left",
+  "PhysioType": "eyetrack",
+  "x_coordinate": {
+    "Description": "Horizontal gaze position, screen-centred (positive = right).",
+    "Units": "degrees of visual angle"
+  },
+  "y_coordinate": {
+    "Description": "Vertical gaze position, screen-centred (positive = up).",
+    "Units": "degrees of visual angle"
+  },
+  "confidence": {
+    "Description": "Per-sample confidence. For deepMReye this is the model's own predicted error (lower = more confident); for EyeLink it is the valid-sample fraction."
+  },
+  "source": {
+    "Description": "Provenance of the sample.",
+    "Levels": {
+      "eyelink_inscanner": "eyelink inscanner",
+      "deepmreye": "deepmreye",
+      "offline": "offline",
+      "hybrid": "hybrid",
+      "normative_prior": "normative prior"
+    }
+  },
+  "segment": {
+    "Description": "Stimulus segment: clip_<i>, rest, or validation_clip."
+  },
+  "PipelineVersion": "b1c286e-dirty",
+  "GeneratedBy": [
+    {
+      "Name": "hcpet",
+      "Version": "b1c286e-dirty"
+    }
+  ],
+  "CoordinateSystem": "screen-centred degrees of visual angle, +x right, +y up",
+  "ReleaseGates": {
+    "placement_edge_frac_max": 0.05,
+    "confidence_euc_advisory": 1.6,
+    "Description": "A run is released when its eyeball box is well-placed (edge_frac <= placement_edge_frac_max). `euc` is published per-TR as advisory confidence, not applied as a gate: it is model-specific and, once registration was fixed, no longer predicts trace quality."
+  },
+  "Description": "Offline normative gaze (group median over 21 subjects viewing the same movie outside the scanner). A stimulus property, NOT any HCP subject's gaze."
+}
