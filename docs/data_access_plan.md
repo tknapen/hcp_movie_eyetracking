@@ -81,12 +81,14 @@ traces load lazily (parquet scan / column selection).
 
 ## Phases
 
-1. **Emit the derivative** (closes Stage-B open item #2): wire `to_bids_physio` over
-   Tier-1 EyeLink GOOD (+ usable-with-care, flagged) and Tier-2 trusted AP salvage
-   (233 runs); C̄ as the reference derivative; write `coverage.tsv`; sidecar provenance
-   (pipeline version, AP model weights hash, QA thresholds, euc gate). Re-emit after the
-   PA verdict (`stageB_pa_corrected.sh`) settles what MOVIE2/3 contribute — the layout
-   does not depend on that outcome, so this phase is not blocked by it.
+1. ~~**Emit the derivative**~~ — **DONE 2026-08-22.** `to_bids_physio` is implemented
+   (it was a stub that raised) and `scripts/build_bids_derivative.py` writes the
+   derivative: Tier-1 EyeLink → Tier-2 gated deepMReye → otherwise the run is withheld and
+   recorded as `missing`, never filled in. C̄ ships under `reference/` as a separate
+   stimulus-level derivative. Emits `dataset_description.json`, a `coverage.tsv` manifest,
+   and per-file sidecars carrying pipeline version, dva units, +y-up convention, the
+   source `Levels`, and both release gates. Verified end-to-end on the Tier-1 set
+   (145 runs / 58 subjects). Re-run it whenever the salvage set changes.
 2. **Build `hcpet.access`** as a module of `hcpet` (submodule now, standalone
    `hcpet-access` repo only at public release, if ever): `errors.py`, `naming.py`,
    `store.py` (config + manifest), `discovery.py`, `movie.py`, `subject.py`, `group.py`.
