@@ -34,21 +34,29 @@ EDGE_FRAC_GATE = 0.05
 MIN_NONZERO_FRAC = 0.05
 
 
+#: Placement table, exported as plain CSV by scripts/export_placement_table.py. Parquet is
+#: not readable here — polars needs numpy>=2, which the deepmreye env pins below.
+PLACEMENT_CSV = GEN / "regqa" / "placement.csv"
+
+
 def placement_table() -> dict[tuple[str, str], float]:
-    """(subject, movie) -> edge_frac for the re-registered arm, from the QA scan."""
-    path = GEN / "regqa" / "boxes.parquet"
-    if not path.is_file():
-        return {}
-    try:  # polars is analysis-env only; fall back to no table rather than failing
-        import polars as pl
-    except ImportError:
-        return {}
-    table = pl.read_parquet(path).filter(pl.col("arm") == "reregistered")
-    return {
-        (str(r["subject"]), str(r["movie"])): float(r["edge_frac"])
-        for r in table.iter_rows(named=True)
-        if r["edge_frac"] is not None
-    }
+    """(subject, movie) -> edge_frac for the re-registered boxes.
+
+    Raises rather than returning an empty dict: a safety gate that silently disables itself
+    is worse than one that fails, and an earlier ``except ImportError: return {}`` did
+    exactly that — it turned the placement gate into a no-op without saying so.
+    """
+    if not PLACEMENT_CSV.is_file():
+        raise FileNotFoundError(
+            f"{PLACEMENT_CSV} missing — run `uv run python scripts/export_placement_table.py` "
+            "(analysis env) first, or pass --no-placement-gate to predict without it."
+        )
+    with PLACEMENT_CSV.open(newline="") as fh:
+        return {
+            (row["subject"], row["movie"]): float(row["edge_frac"])
+            for row in csv.DictReader(fh)
+            if row.get("edge_frac") not in (None, "", "nan")
+        }
 
 
 def salvage_runs(encoding: str | None) -> list[tuple[str, str, str]]:
@@ -94,7 +102,11 @@ def main(argv: list[str]) -> int:
     _model, model_inference = architecture.create_standard_model(x_batch.shape[1:], opts)
     model_inference.load_weights(str(weights))
 
-    placement = placement_table()
+    if "--no-placement-gate" in argv:
+        placement: dict[tuple[str, str], float] = {}
+        print("WARNING: predicting WITHOUT the placement gate (--no-placement-gate)", flush=True)
+    else:
+        placement = placement_table()
     runs = salvage_runs(encoding)
     print(
         f"model={model_dir.name} | {len(runs)} runs without usable EyeLink"
