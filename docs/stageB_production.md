@@ -197,15 +197,33 @@ Similarity).
 a retrain on re-extracted boxes — predicting with the current model would repeat the
 distribution-shift mistake of §5b.
 
+### Cohort re-extraction (2026-08-22): placement repaired at scale
+
+`scripts/stageB_reextract_all.py` re-extracted **725/725 runs, zero failures** (~410 s/run,
+12 workers, ~7 h, 38 GB). The manipulation check `scripts/analysis_regqa_gate.py` — which
+the pipeline runs *before* any GPU time, so a bad re-extraction cannot be trained on —
+returned **GATE PASS**:
+
+| | old (Similarity) | new (Affine+SyNAggro) |
+|---|---|---|
+| AP well-placed | 88.6% (319/360) | **99.7%** (362/363) |
+| PA well-placed | 32.0% (108/338) | **94.5%** (342/362) |
+| AP median `edge_frac` | 0.0016 | 0.0000 |
+| PA median `edge_frac` | 0.1099 | **0.0014** |
+
+All **27 previously-degenerate boxes are gone** (0 degenerate, 0 unreadable in the new arm),
+so the runs that could not be predicted at all are now usable. AP improved too — the 11% of
+AP boxes that were clipped are essentially all repaired.
+
 **Next steps:**
 1. **Add the placement gate to the release now** — `edge_frac ≤ 0.05` beside the `euc`
    gate; drops the 10 wrong runs already shipped. Cheap, already computed (decision ★★13).
-2. **Re-extract the cohort**: `scripts/stageB_reextract_all.py` (resumable, parallel,
-   writes to `data/generated/stageB_all_syn/`, production masks untouched) — 725 runs,
-   ~4.2 h at 12-way parallelism.
-3. **Retrain AP and PA** on the re-extracted boxes and re-validate leave-subject-out; the
-   test is whether PA held-out recovery moves from ~0.10 toward the ~0.73 that well-placed
-   PA runs already achieve.
+2. ~~Re-extract the cohort~~ — **done 2026-08-22, see above.**
+3. **Retrain AP and PA** on the re-extracted boxes and re-validate leave-subject-out
+   (`scripts/stageB_syn_pipeline.sh` stages 3-5, queued behind GPU availability); the test
+   is whether PA held-out recovery moves from ~0.10 toward the ~0.73 that well-placed PA
+   runs already achieve. Training is seeded (`HCPET_MM_SEED`) so the arm difference is not
+   confounded with retrain noise, and both arms use the same frozen cohort and scorer.
 4. **Re-run the salvage apply** on the new boxes and re-issue coverage; then AP/PA
    harmonization is simply one pipeline with one correct registration.
 
