@@ -166,6 +166,26 @@ class ConservativeParams(BaseModel):
     truth_pool: Literal["good", "usable"] = "good"
 
 
+# Keys that change the per-run cleaning (re-clean every run) vs. keys that only change
+# which runs enter the median and how it is scored (reuse the cleaned runs).
+CLEAN_LEVEL_KEYS = frozenset(
+    {
+        "dmz_ms",
+        "max_speed_deg_s",
+        "speed_window_ms",
+        "min_valid_fraction",
+        "edge_inclusive",
+        "flicker_mode",
+        "flicker_tr_max_fraction",
+        "centring",
+        "clock_tol_ms",
+    }
+)
+REFERENCE_LEVEL_KEYS = frozenset(
+    {"min_contrib", "contrib_min_tr_frac", "test_min_content_frac", "min_scored_trs", "truth_pool"}
+)
+
+
 def conservative_variant(base: ConservativeParams, **changes: Any) -> ConservativeParams:
     """``base`` with ``changes`` applied, validated like a fresh config (unknown keys raise).
 
