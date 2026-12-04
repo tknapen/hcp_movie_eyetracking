@@ -119,9 +119,67 @@ just gm-clean 24 --set dmz_ms=250 --out data/generated/gm_dmz250
 just gm-reference --gm data/generated/gm_dmz250 --html results/dashboard/dash_gm_gaze_dmz250.html
 ```
 
-## Phase 1 results
+## Phase 1 results (2026-12-04, baseline = the PI's settings)
 
-_Filled in when the 2026-12-04 runs finish._
+Runs: 650 with an `.asc`. 581 cleaned; 69 failed to parse (68 × 500 Hz `HTARGET`, 1
+without `TRIALID`). 535 pass the clock and marker gates. Of the 145 GOOD runs, 144 pass,
+and all 144 keep ≥ 25 % of their TRs. The median GOOD run keeps 89 % of its TRs and
+loses 14.8 % of its in-TR samples (`just gm-clean 24`: about 25 min at 24 jobs;
+`just gm-reference`: 45 s).
+
+| Movie | Contributors | TRs labelled | Min / median per TR | r C̄ x / y | Split-half x / y | LOO r (median) | r vs usable pool x / y |
+|---|---|---|---|---|---|---|---|
+| MOVIE1 | 36 | 100 % | 13 / 32 | 0.877 / 0.886 | 0.966 / 0.961 | 0.715 | 0.985 / 0.978 |
+| MOVIE2 | 34 | 99.9 % | 6 / 32 | 0.899 / 0.922 | 0.965 / 0.964 | 0.714 | 0.989 / 0.983 |
+| MOVIE3 | 45 | 100 % | 17 / 41 | 0.879 / 0.904 | 0.969 / 0.965 | 0.692 | 0.990 / 0.988 |
+| MOVIE4 | 29 | 99.9 % | 6 / 27 | 0.914 / 0.874 | 0.965 / 0.928 | 0.671 | 0.982 / 0.965 |
+
+- No contributor has r < 0.3 with the leave-one-out median on both axes.
+- One escalation: in MOVIE1, r(median-centred, detrend-centred median) on y is 0.974 (< 0.98; Q3).
+- The rest-block offset of the median is −0.3 to −1.0 dva in x: fixation sits left of the movie median.
+
+**Flicker, timepoint by timepoint** (`reference/flicker.tsv`, `flicker_bins.tsv`):
+- About 18–20 % of samples are flagged per TR on average.
+- At a run's flicker-heavy TRs the run sits further from the others' median, and
+  monotonically so. The median distance is 1.0–1.4 dva at < 5 % flicker and 1.5–1.9 dva
+  at > 50 %.
+- The per-run Spearman ρ is 0.10–0.18, positive in 93–100 % of runs.
+- TRs where many runs flicker have a wider across-subject spread (ρ with the MAD,
+  0.26–0.35).
+- Flicker therefore marks somewhat worse gaze, but only weakly. As a mask it would remove
+  63 % of samples; see the sweep.
+
+**Sweep** (`just gm-sweep 32`: 13 clean-level settings × 581 runs, about 25 min;
+`just gm-sweep-report`: 40 s; `sweep/summary.tsv`, `dash_gm_sweep.html`). Movies averaged:
+
+| Setting | r C̄ (common TRs) | Split-half | LOO r | TRs labelled (worst movie) | Removed |
+|---|---|---|---|---|---|
+| **baseline** | **0.894** | 0.960 | 0.698 | 99.9 % | 16 % |
+| dmz 200 / 250 / 300 ms | 0.891 / 0.890 / 0.888 | 0.958–0.955 | 0.699–0.702 | 99.6–99.1 % | 19–23 % |
+| speed 600 / 800 / 1500 °/s | 0.894 | 0.960 | 0.698 | 99.9 % | 16–17 % |
+| > 60 / 75 / 90 % valid | 0.891 / 0.887 / 0.885 | 0.957–0.952 | 0.700–0.709 | 99.4–96.2 % | 16 % |
+| flicker per TR (> 50 %) | 0.893 | 0.958 | 0.700 | 99.8 % | 16 % |
+| flicker per sample | 0.885 | 0.944 | (0.776) | **22 %** | 63 % |
+| detrend centring | 0.890 | 0.960 | 0.699 | 99.9 % | 16 % |
+| pool: all usable runs | 0.898 | 0.979 | 0.679 | 100 % | 45 % |
+| min_contrib 5 / 15 | 0.894 | 0.960 | 0.698 | 100 / 97.8 % | 16 % |
+| contributors ≥ 50 % TRs | 0.894 | 0.960 | 0.698 | 99.9 % | 16 % |
+
+Reading:
+- The median is robust. Every setting with enough coverage lands within ~0.01 of the
+  baseline on r with C̄, and the speed limit makes no difference between 600 and 1500 °/s.
+- Stricter dead zones and valid-sample rules trade a little reliability of the median for
+  slightly cleaner individual paths (LOO r +0.01).
+- Masking flicker per sample destroys coverage.
+- The only setting that beats the baseline is the all-usable pool (+0.004 r, split-half
+  0.979 vs 0.960). It mixes in noisier runs: LOO r is 0.679, and 45 % of samples are
+  removed vs 16 %. The difference is far below anything that should override the PI's
+  GOOD-only choice. The real test of the pool is Phase 2's deepMReye accuracy.
+
+**PI verdict:** _pending._
+
+Dashboards: private artifact https://claude.ai/artifact/KuQRgaf8n4EFt8MRSzpkgL
+(`dash_gm_gaze.html`, `dash_gm_sweep.html`).
 
 ## Phase 2
 
