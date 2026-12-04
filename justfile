@@ -96,3 +96,22 @@ gate0-fov glob="":
 # Eyeball-box review page (all re-registered boxes; verdicts live in the artifact)
 box-review:
     uv run python scripts/build_box_review.py
+
+# --- group-median gaze reference, Phase 1 (docs/stageB_groupmedian.md) --------
+
+# Conservative per-TR gaze for every HCP .asc (CPU, ~20 min at 16 jobs).
+# Extra args go to the script, e.g. `just gm-clean 16 --set dmz_ms=250 --out data/generated/gm_dmz250`
+gm-clean jobs="16" *args="":
+    uv run python scripts/build_conservative_traces.py --jobs {{jobs}} {{args}}
+
+# Ground truth, group-median path, checks, flicker per TR and results/dashboard/dash_gm_gaze.html
+gm-reference *args="":
+    uv run python scripts/build_gaze_reference.py {{args}}
+
+# Clean every run under every setting of configs/gm_sweep.yaml (CPU, ~20 min one-at-a-time)
+gm-sweep jobs="16" *args="":
+    uv run python scripts/sweep_conservative.py --jobs {{jobs}} {{args}}
+
+# Score every sweep setting -> data/generated/gm/sweep/summary.tsv, dash_gm_sweep.html
+gm-sweep-report *args="":
+    uv run python scripts/report_sweep.py {{args}}

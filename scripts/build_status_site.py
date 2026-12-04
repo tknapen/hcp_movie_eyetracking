@@ -33,6 +33,8 @@ REPORTS = st.GEN / "stageB_all_syn"
 #: Server dashboards, for the page's index of what is current and what is history.
 DASHBOARDS = {
     "current": [
+        ("dash_gm_gaze.html", "Group-median gaze reference: conservative clean, median, checks"),
+        ("dash_gm_sweep.html", "Group-median gaze reference: which cleaning settings work best"),
         (
             "dash_regqa.html",
             "Box placement QA under the old registration (the root-cause evidence)",
