@@ -124,7 +124,7 @@ just gm-reference --gm data/generated/gm_dmz250 --html results/dashboard/dash_gm
 Runs: 650 with an `.asc`. 581 cleaned; 69 failed to parse (68 × 500 Hz `HTARGET`, 1
 without `TRIALID`). 535 pass the clock and marker gates. Of the 145 GOOD runs, 144 pass,
 and all 144 keep ≥ 25 % of their TRs. The median GOOD run keeps 89 % of its TRs and
-loses 14.8 % of its in-TR samples (`just gm-clean 24`: about 25 min at 24 jobs;
+loses 14.8 % of its in-TR samples (`just gm-clean 24`: 12 min at 24 jobs, alongside the sweep;
 `just gm-reference`: 45 s).
 
 | Movie | Contributors | TRs labelled | Min / median per TR | r C̄ x / y | Split-half x / y | LOO r (median) | r vs usable pool x / y |
@@ -149,7 +149,7 @@ loses 14.8 % of its in-TR samples (`just gm-clean 24`: about 25 min at 24 jobs;
 - Flicker therefore marks somewhat worse gaze, but only weakly. As a mask it would remove
   63 % of samples; see the sweep.
 
-**Sweep** (`just gm-sweep 32`: 13 clean-level settings × 581 runs, about 25 min;
+**Sweep** (`just gm-sweep 32`: 13 clean-level settings × 581 runs, 18 min at 32 jobs;
 `just gm-sweep-report`: 40 s; `sweep/summary.tsv`, `dash_gm_sweep.html`). Movies averaged:
 
 | Setting | r C̄ (common TRs) | Split-half | LOO r | TRs labelled (worst movie) | Removed |
