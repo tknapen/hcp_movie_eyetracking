@@ -316,3 +316,4 @@ fixed). Status overview: `just dashboards` → `results/dashboard/status/index.h
    training runs.
 5. `209228` topup NaN unexplained; `stageB_mm` has no saved weights;
    `dash_registration` and `dash_topup` are superseded July artefacts.
+6. **Group-median training** (PI spec + decisions, 2026-12-04): Phase 1 = conservative gaze reference from the GOOD runs' .asc (>50%-valid TRs, ≥150 ms dead zone, every parameter swept); Phase 2 = deepMReye 0.5.0 fine-tune on the median after the PI's sign-off. See docs/stageB_groupmedian.md.

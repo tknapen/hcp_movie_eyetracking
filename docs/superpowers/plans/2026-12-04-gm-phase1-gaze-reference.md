@@ -2,6 +2,26 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Revision, 2026-12-04 (PI decisions, second round), executed on `feat/group-median-training`.**
+> The PI answered Q1, Q2/Q6 (by making them variable), Q4, Q5 and Q8:
+> *"only those trs with over 50% signal should be let into the analysis. Also, the intervals before and after artefacts such as blinks or missing data should be set to 150ms at least. Only get the signal from good-only runs but let's make this - and the other parameters - things we can set to vary and test what the best specific settings are. Fair to use flicker as a diagnostic and take it timepoint by timepoint. Ok to commit and push all earlier work."*
+>
+> What changed against the task text below. The committed code is authoritative where it differs, and `docs/stageB_groupmedian.md` holds the record.
+> - **Rule 2.2:** a TR is kept iff `n_valid > min_valid_fraction × nominal`, strictly; exactly 50 % is now dropped. The boundary test is 499 F / 500 F / 501 T.
+> - **Rule 1.6:** the default dead zone is **150 ms**, and `ConservativeParams` enforces `dmz_ms ≥ 150` and `min_valid_fraction ≥ 0.5`. Every expected value of the Task 4/5/7 tests was recomputed for 150 ms; the 250 ms fixture is kept as a second test.
+> - **Rule 1.8:** `flicker_mask: bool` became `flicker_mode: diagnostic | tr | sample` plus `flicker_tr_max_fraction`. The per-TR flicker fraction is analysed timepoint by timepoint in `build_gaze_reference.py` (`flicker.tsv`, `flicker_bins.tsv`).
+> - **Rule 2.4:** centring is a parameter (`centring: median | detrend`).
+> - **Variable parameters:**
+>   - `conservative_variant` and `parse_overrides` (`--set key=value`), plus `CLEAN_LEVEL_KEYS` / `REFERENCE_LEVEL_KEYS` in `hcpet.config`.
+>   - Task 7 was split into `load_run_samples` (parse once) and `clean_run_samples` (clean under any params).
+>   - The traces script records `params.json`, and the reference script reads it.
+> - **New: the parameter sweep:**
+>   - `configs/gm_sweep.yaml` and `src/hcpet/gmsweep.py` (expansion and `reference_metrics`: C̄ on common TRs, split-half, leave-one-out r, coverage);
+>   - `scripts/sweep_conservative.py` and `scripts/report_sweep.py`;
+>   - `dash_gm_sweep.html`;
+>   - `just gm-sweep` / `gm-sweep-report`.
+> - **Tasks:** Tasks 0–11 are done (commits `c6e9f07`…`5db24a2`). Tasks 12–13 run with the sweep added. The PI checkpoint (Task 13 step 4) now also shows the sweep. Q3, Q6 and Q7 stay open.
+
 **Goal:** From the in-scanner EyeLink `.asc` files alone, build the ground-truth gaze paths of the GOOD subjects. Validate and check them, apply the PI's conservative sample rejection, resample to TRs, and take the per-TR median across subjects. The PI reviews the result before any training (Phase 2) starts.
 
 **Architecture:**

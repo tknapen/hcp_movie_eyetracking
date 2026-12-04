@@ -59,6 +59,7 @@ units/coordinate contract** (`src/hcpet/geometry.py` + `src/hcpet/gaze.py`).
 
 ### Verified facts (don't re-litigate; see docs/PLAN.md)
 
+- **Group-median gaze reference** (2026-12-04): conservatively cleaned EyeLink of the GOOD runs (±150 ms dead zone minimum, TRs need >50% valid samples, flicker a per-TR diagnostic) → per-TR nanmedian; every parameter variable and swept (`just gm-sweep`) — docs/stageB_groupmedian.md.
 - HCP in-scanner ET is **monocular** (usually left) at **1024×768**; the offline rig
   is **binocular 1920×1080** (HV13-calibrated). Auto-detect eye config + `DISPLAY_COORDS`
   per file. The only valid cross-cohort frame is **degrees of visual angle (dva)**.

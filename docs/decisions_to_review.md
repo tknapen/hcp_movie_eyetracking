@@ -64,6 +64,21 @@ tol 5 ms. Plan-derived, not tuned to this data. **Reflect:** any you want revisi
 *Added on restart (2026-08-20), from the July production phase — details in
 `stageB_production.md`:*
 
+## ★★15. Group-median gaze reference: >50%-valid TRs, ≥150 ms dead zone, GOOD runs, swept (2026-12-04)
+Per the PI's spec (Nau et al. 2025 recipe) and decisions of 2026-12-04, Phase 1 of the
+group-median training:
+- Removal: missing (NaN, 0/0, pupil ≤ 0) ∪ on/beyond-edge (raw px, inclusive) ∪ 2-D SG
+  speed > 1000 °/s ∪ EyeLink blinks, with a ±150 ms dead zone and no interpolation.
+- A TR keeps its median only if MORE than 50% of its *nominal* samples survive.
+- Per-run median centring; a per-axis nanmedian across ≥ 10 GOOD-tier runs per TR.
+- Flicker is a per-TR diagnostic.
+
+Every parameter is variable (`--set`, `configs/gm_sweep.yaml`). `dash_gm_sweep.html`
+ranks settings by r with the offline C̄ on common TRs, plus split-half and leave-one-out
+r. Training (Phase 2) waits for the PI's choice. See docs/stageB_groupmedian.md.
+**Reflect:** the sweep's suggestion vs the baseline; Q3 (centring), Q6 (screen edge vs
+movie frame), Q7 (500 Hz runs).
+
 ## ★★14. The `euc` confidence gate was RETIRED from the release (2026-08-22)
 `euc ≤ 1.6` came from the old AP model and does not transfer to the harmonized one: the
 scale shifted (old median 1.39 → pooled 1.69 AP / 1.94 PA) and, once registration was fixed,
