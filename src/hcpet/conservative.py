@@ -297,6 +297,21 @@ def to_tr_grid_strict(
     return path, np.minimum(n_valid / nominal, 1.0)
 
 
+def drop_flicker_trs(
+    path: Float[Array, "n_tr 2"], flicker_fraction: Float[Array, " n_tr"], *, max_fraction: float
+) -> tuple[Float[Array, "n_tr 2"], Bool[Array, " n_tr"]]:
+    """``flicker_mode == "tr"``: NaN every TR whose flicker fraction exceeds ``max_fraction``.
+
+    Returns ``(path, dropped)``; ``dropped`` marks TRs that were finite and are now NaN.
+    """
+    p = np.asarray(path, dtype=np.float64).copy()
+    with np.errstate(invalid="ignore"):
+        over = np.asarray(flicker_fraction, dtype=np.float64) > max_fraction
+    dropped = over & np.all(np.isfinite(p), axis=1)
+    p[over] = np.nan
+    return p, dropped
+
+
 def center_run(path: Float[Array, "n_tr 2"]) -> tuple[Float[Array, "n_tr 2"], Float[Array, " 2"]]:
     """Subtract the run's per-axis median over finite TRs. Returns ``(centred, offset)``."""
     p = np.asarray(path, dtype=np.float64)

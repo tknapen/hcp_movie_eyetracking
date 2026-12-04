@@ -15,7 +15,16 @@ import numpy as np
 import polars as pl
 import structlog
 
-from hcpet.config import QaThresholds
+from hcpet.config import ConservativeParams, QaThresholds
+from hcpet.conservative import (
+    centre_path,
+    clean_conservative,
+    drop_flicker_trs,
+    nominal_samples,
+    to_tr_grid_strict,
+    tr_count,
+    tr_windows,
+)
 from hcpet.errors import AlignmentError
 from hcpet.geometry import ScreenGeometry
 from hcpet.io import read_asc
@@ -407,3 +416,203 @@ def process_run(
     cleaned = clean(aligned)
     grid = to_tr_grid(cleaned.trace, n_tr=n_tr_expected)
     return aligned, cleaned, grid
+
+
+# --- conservative clean for group-median training (docs/stageB_groupmedian.md) ------
+
+
+@dataclass(frozen=True, slots=True)
+class RunSamples:
+    """One parsed HCP recording: everything the conservative clean needs, parsed once.
+
+    The whole recording (including the ~94 s before ``TRIALID 1``), the per-file screen
+    geometry, the EyeLink blink events and the ``TRIALID`` onsets (sorted, 1-based).
+    """
+
+    asc: str
+    time_ms: np.ndarray
+    x_px: np.ndarray
+    y_px: np.ndarray
+    pupil: np.ndarray
+    sampling_rate_hz: float
+    geometry: ScreenGeometry
+    blink_intervals: list[tuple[float, float]]
+    trialid: np.ndarray
+    onset_ms: np.ndarray
+
+
+@dataclass(frozen=True, slots=True)
+class ConservativeRun:
+    """One HCP run after the conservative clean: the per-TR table and run-level QA.
+
+    ``per_tr`` columns: ``tr`` (Int32), ``gaze_x_dva``/``gaze_y_dva`` (uncentred),
+    ``gaze_x_dva_c``/``gaze_y_dva_c`` (centred by ``params.centring``), ``valid_fraction``
+    (of the nominal samples), the per-reason fractions ``missing``/``edge``/``blink``/
+    ``speed``/``dmz``/``flicker`` (``dmz`` = removed only by the dilation) and
+    ``flicker_dropped`` (the TR was dropped by ``flicker_mode == "tr"``).
+    """
+
+    per_tr: pl.DataFrame
+    qa: dict[str, float | int | bool | str]
+
+
+def trialid_onsets(samples: pl.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """``(trialid, onset_ms)`` per ``TRIALID`` marker, sorted by trialid (1-based)."""
+    onsets = (
+        samples.with_columns(pl.col("tr").cast(pl.Int64, strict=False).alias("trialid"))
+        .drop_nulls("trialid")
+        .group_by("trialid")
+        .agg(pl.col("time_ms").min().alias("onset_ms"))
+        .sort("trialid")
+    )
+    return (
+        onsets["trialid"].to_numpy().astype(np.int64),
+        onsets["onset_ms"].to_numpy().astype(np.float64),
+    )
+
+
+def load_run_samples(asc_path: Path) -> RunSamples:
+    """Parse one HCP ``.asc`` for the conservative clean (the slow step; do it once).
+
+    Raises
+    ------
+    AlignmentError
+        If the file has no ``TRIALID`` marker or a sampling rate other than 500/1000 Hz.
+    """
+    asc_path = Path(asc_path)
+    rec = read_asc(asc_path, trialid=True)
+    s = rec.samples
+    if "tr" not in s.columns or s["tr"].drop_nulls().is_empty():
+        raise AlignmentError(f"no TRIALID markers in {asc_path}")
+    sr = float(rec.header.sampling_rate_hz or 0.0)
+    if sr not in (500.0, 1000.0):
+        raise AlignmentError(f"unexpected sampling rate {sr} Hz in {asc_path}")
+    trialid, onset_ms = trialid_onsets(s)
+    return RunSamples(
+        asc=asc_path.name,
+        time_ms=s["time_ms"].to_numpy().astype(np.float64),
+        x_px=s["x_px"].to_numpy().astype(np.float64),
+        y_px=s["y_px"].to_numpy().astype(np.float64),
+        pupil=s["pupil"].to_numpy().astype(np.float64),
+        sampling_rate_hz=sr,
+        geometry=hcp_geometry(rec.header.display_width_px, rec.header.display_height_px),
+        blink_intervals=_blink_intervals(rec.events),
+        trialid=trialid,
+        onset_ms=onset_ms,
+    )
+
+
+def clean_run_samples(
+    samples: RunSamples,
+    *,
+    n_tr: int,
+    params: ConservativeParams | None = None,
+    tr_s: float = 1.0,
+) -> ConservativeRun:
+    """Clean a parsed recording with ``params`` and bin it to ``n_tr`` TRs.
+
+    Masking happens on the whole recording before the TR crop, so the DMZ sees loss
+    before TR 0. TR k (0-based) opens at ``TRIALID k+1``; a TR whose marker is absent is
+    all-NaN. ``qa["usable"]`` is ``clock_ok and markers_ok``.
+    """
+    params = params or ConservativeParams()
+    sr = samples.sampling_rate_hz
+    onset_ms, trialid = samples.onset_ms, samples.trialid
+    median_tr_ms = float(np.median(np.diff(onset_ms))) if onset_ms.size > 1 else float("nan")
+    clock_ok = bool(abs(median_tr_ms - 1000.0 * tr_s) <= params.clock_tol_ms)
+    present = (trialid >= 1) & (trialid <= n_tr)
+    n_markers = int(present.sum())
+    markers_ok = n_markers == n_tr
+
+    trace = clean_conservative(
+        samples.time_ms,
+        samples.x_px,
+        samples.y_px,
+        samples.pupil,
+        sampling_rate_hz=sr,
+        geometry=samples.geometry,
+        blink_intervals=samples.blink_intervals,
+        params=params,
+    )
+    nominal = nominal_samples(sr, tr_s)
+    windows = np.zeros((n_tr, 2), dtype=np.int64)
+    windows[trialid[present] - 1] = tr_windows(
+        trace.time_ms, onset_ms[present], tr_ms=1000.0 * tr_s
+    )
+
+    def frac(mask: np.ndarray) -> np.ndarray:
+        return tr_count(mask, windows) / nominal
+
+    path, valid_fraction = to_tr_grid_strict(
+        trace.x_dva,
+        trace.y_dva,
+        windows,
+        nominal=nominal,
+        min_valid_fraction=params.min_valid_fraction,
+    )
+    flicker_fraction = frac(trace.flicker)
+    dropped = np.zeros(n_tr, dtype=bool)
+    if params.flicker_mode == "tr":
+        path, dropped = drop_flicker_trs(
+            path, flicker_fraction, max_fraction=params.flicker_tr_max_fraction
+        )
+    centred, offset = centre_path(path, method=params.centring)
+    union = trace.missing | trace.edge | trace.blink | trace.speed
+    if params.flicker_mode == "sample":
+        union = union | trace.flicker
+
+    per_tr = pl.DataFrame(
+        {
+            "tr": np.arange(n_tr),
+            "gaze_x_dva": path[:, 0],
+            "gaze_y_dva": path[:, 1],
+            "gaze_x_dva_c": centred[:, 0],
+            "gaze_y_dva_c": centred[:, 1],
+            "valid_fraction": valid_fraction,
+            "missing_fraction": frac(trace.missing),
+            "edge_fraction": frac(trace.edge),
+            "blink_fraction": frac(trace.blink),
+            "speed_fraction": frac(trace.speed),
+            "dmz_fraction": frac(trace.removed & ~union),
+            "flicker_fraction": flicker_fraction,
+            "flicker_dropped": dropped,
+        },
+        schema_overrides={"tr": pl.Int32},
+    ).with_columns(pl.col(pl.Float64).fill_nan(None))
+    in_tr = tr_count(np.ones(trace.removed.size, dtype=bool), windows).sum()
+    qa: dict[str, float | int | bool | str] = {
+        "asc": samples.asc,
+        "sampling_rate_hz": sr,
+        "width_px": samples.geometry.width_px,
+        "height_px": samples.geometry.height_px,
+        "n_markers": n_markers,
+        "median_tr_ms": median_tr_ms,
+        "clock_ok": clock_ok,
+        "markers_ok": markers_ok,
+        "usable": clock_ok and markers_ok,
+        "removed_fraction_in_tr": float(tr_count(trace.removed, windows).sum() / max(in_tr, 1)),
+        "frac_tr_valid": float(np.all(np.isfinite(path), axis=1).mean()),
+        "n_tr_flicker_dropped": int(dropped.sum()),
+        "offset_x_dva": float(offset[0]),
+        "offset_y_dva": float(offset[1]),
+    }
+    return ConservativeRun(per_tr=per_tr, qa=qa)
+
+
+def clean_conservative_run(
+    asc_path: Path,
+    *,
+    n_tr: int,
+    params: ConservativeParams | None = None,
+    tr_s: float = 1.0,
+) -> ConservativeRun:
+    """Parse one HCP ``.asc``, clean the WHOLE recording conservatively, then bin to TRs.
+
+    ``load_run_samples`` + ``clean_run_samples``; see those for the rules.
+
+    Raises
+    ------
+    AlignmentError
+        If the file has no ``TRIALID`` marker or a sampling rate other than 500/1000 Hz.
+    """
+    return clean_run_samples(load_run_samples(asc_path), n_tr=n_tr, params=params, tr_s=tr_s)

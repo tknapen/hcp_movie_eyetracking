@@ -12,6 +12,7 @@ from hcpet.conservative import (
     classify_truth,
     clean_conservative,
     dmz,
+    drop_flicker_trs,
     edge_mask_px,
     group_median_path,
     linear_detrend_finite,
@@ -422,3 +423,13 @@ def test_binned_median_per_bin_and_counts():
     assert med.tolist() == [2.0, 6.0, 9.0]
     med, n = binned_median(np.array([0.2]), np.array([1.0]), edges=np.array([0.0, 0.1, 1.0]))
     assert np.isnan(med[0]) and n.tolist() == [0, 1]
+
+
+def test_drop_flicker_trs_only_above_the_threshold():
+    path = np.ones((4, 2))
+    path[3] = np.nan
+    out, dropped = drop_flicker_trs(path, np.array([0.1, 0.5, 0.51, 0.9]), max_fraction=0.5)
+    assert dropped.tolist() == [False, False, True, False]  # an already-NaN TR is not "dropped"
+    assert np.isfinite(out[:2]).all()
+    assert np.isnan(out[2:]).all()
+    assert np.isfinite(path[2]).all()  # input untouched

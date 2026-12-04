@@ -2,9 +2,19 @@
 
 import numpy as np
 import polars as pl
+import pytest
 
-from hcpet.config import QaThresholds, load_qa_config
-from hcpet.eyelink import UsabilityTier, _blink_intervals, compute_qa, hcp_geometry, to_tr_grid
+from hcpet.config import ConservativeParams, QaThresholds, load_qa_config
+from hcpet.eyelink import (
+    UsabilityTier,
+    _blink_intervals,
+    clean_conservative_run,
+    clean_run_samples,
+    compute_qa,
+    hcp_geometry,
+    load_run_samples,
+    to_tr_grid,
+)
 
 
 def test_hcp_geometry_default_is_angular_48_px_per_deg():
@@ -153,3 +163,56 @@ def test_load_qa_config_matches_committed_yaml():
     assert qa.valid_fraction_min == 0.70
     assert qa.corr_good_min == 0.50
     assert qa.corr_borderline_min == 0.30
+
+
+def test_clean_conservative_run_on_synthetic_asc(synthetic_hcp_asc):
+    """PI defaults (150 ms dead zone, > 50% valid): TR0 loses 110 ms to pre-TR0 loss + DMZ;
+    TR1 loses its blink +-150 ms (60% kept); TR2 loses 301 samples around a 0/0 sample;
+    TR3 has only 400 rows (40% -> NaN)."""
+    run = clean_conservative_run(synthetic_hcp_asc, n_tr=4)
+    t = run.per_tr
+    assert t["tr"].dtype == pl.Int32
+    assert t["valid_fraction"].to_list() == pytest.approx([0.89, 0.6, 0.699, 0.4])
+    assert t["gaze_x_dva"].to_list()[0] == pytest.approx(1.0)
+    assert t["gaze_y_dva"].to_list()[0] == pytest.approx(1.0)
+    assert t["gaze_x_dva"].null_count() == 1
+    assert t["gaze_x_dva_c"].to_list()[0] == pytest.approx(0.0)
+    assert t["blink_fraction"].to_list() == pytest.approx([0.0, 0.1, 0.0, 0.0])
+    assert t["missing_fraction"].to_list() == pytest.approx([0.0, 0.1, 0.001, 0.0])
+    assert t["dmz_fraction"].to_list() == pytest.approx([0.11, 0.3, 0.3, 0.0])
+    assert t["flicker_fraction"].to_list() == pytest.approx([0.0, 0.0, 0.0, 0.0])
+    assert run.qa["sampling_rate_hz"] == 1000.0
+    assert (run.qa["width_px"], run.qa["height_px"]) == (1024, 768)
+    assert run.qa["n_markers"] == 4
+    assert run.qa["clock_ok"] is True
+    assert run.qa["usable"] is True
+    assert run.qa["frac_tr_valid"] == pytest.approx(0.75)
+    assert run.qa["removed_fraction_in_tr"] == pytest.approx(811 / 3400)
+    assert run.qa["n_tr_flicker_dropped"] == 0
+    assert np.isfinite(run.qa["offset_x_dva"])
+
+
+def test_clean_conservative_run_with_a_250ms_dead_zone(synthetic_hcp_asc):
+    """The same file at 250 ms: TR2 keeps 499/1000 samples, below the > 50% rule."""
+    run = clean_conservative_run(synthetic_hcp_asc, n_tr=4, params=ConservativeParams(dmz_ms=250))
+    t = run.per_tr
+    assert t["valid_fraction"].to_list() == pytest.approx([0.79, 0.4, 0.499, 0.4])
+    assert t["gaze_x_dva"].null_count() == 3
+    assert run.qa["frac_tr_valid"] == pytest.approx(0.25)
+
+
+def test_load_once_clean_many_matches_the_one_shot_wrapper(synthetic_hcp_asc):
+    samples = load_run_samples(synthetic_hcp_asc)
+    for p in (ConservativeParams(), ConservativeParams(dmz_ms=300, min_valid_fraction=0.75)):
+        a = clean_run_samples(samples, n_tr=4, params=p)
+        b = clean_conservative_run(synthetic_hcp_asc, n_tr=4, params=p)
+        assert a.per_tr.equals(b.per_tr)
+        assert repr(a.qa) == repr(b.qa)  # NaN-safe: dmz 300 + 75% leaves no TR here
+
+
+def test_clean_conservative_run_flags_missing_markers(synthetic_hcp_asc):
+    run = clean_conservative_run(synthetic_hcp_asc, n_tr=6)
+    assert run.qa["n_markers"] == 4
+    assert run.qa["markers_ok"] is False
+    assert run.qa["usable"] is False
+    assert run.per_tr["gaze_x_dva"].to_list()[4:] == [None, None]
