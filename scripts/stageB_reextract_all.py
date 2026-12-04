@@ -13,6 +13,15 @@ single-instance (flock), parallel across runs, with a progress manifest.
     pixi run -e deepmreye python scripts/stageB_reextract_all.py --dry-run
     pixi run -e deepmreye python scripts/stageB_reextract_all.py --jobs 12
     pixi run -e deepmreye python scripts/stageB_reextract_all.py --jobs 12 --encoding PA
+    ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS=6 pixi run -e deepmreye \
+        python scripts/stageB_reextract_all.py --jobs 10 --out data/generated/stageB_all_v050
+
+The deepMReye version that cut the boxes is written to <out>/deepmreye_version.txt. From
+deepMReye 0.4 on, run_participant hard-wires Affine/Affine/SyNAggro and ignores ``transforms``.
+
+Memory: under deepMReye 0.5.0 / antspyx 0.6.1 each worker peaks at ~56 GB on a 7T movie run
+(30 workers exhausted a 754 GB node), so keep --jobs <= RAM / 60 GB and give each worker
+more ITK threads instead (ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS; the script defaults it to 2).
 
 ~250 s/run measured; 725 runs at 12-way parallelism is roughly 4-5 h.
 """
@@ -107,10 +116,16 @@ def _init() -> None:
 
 
 def main(argv: list[str]) -> int:
+    global OUT
     dry = "--dry-run" in argv
+    if "--out" in argv:
+        OUT = Path(argv[argv.index("--out") + 1])  # workers fork after this, so they see it
     jobs = int(argv[argv.index("--jobs") + 1]) if "--jobs" in argv else 8
     encoding = argv[argv.index("--encoding") + 1] if "--encoding" in argv else None
     OUT.mkdir(parents=True, exist_ok=True)
+    from importlib.metadata import version
+
+    (OUT / "deepmreye_version.txt").write_text(f"deepmreye {version('deepmreye')}\n")
 
     epis = enumerate_epis(encoding)
     todo = [e for e in epis if not (OUT / f"mask_{e.name.split('.nii')[0]}.p").is_file()]

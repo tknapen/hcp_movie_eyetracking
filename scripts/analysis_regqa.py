@@ -22,7 +22,8 @@ OUT = Path("data/generated/regqa")
 # stageB_all holds the full cohort; the corrected arm is scanned separately and tagged.
 SOURCES = {
     "uncorrected": "stageB_all",  # production, linear Similarity registration
-    "reregistered": "stageB_all_syn",  # Affine + SyNAggro re-extraction
+    "reregistered": "stageB_all_syn",  # Affine + SyNAggro re-extraction, deepMReye 0.3
+    "v050": "stageB_all_v050",  # the same registration, cut by deepMReye 0.5.0
     "topup_corrected": "stageB_pa_corr/masks",
 }
 

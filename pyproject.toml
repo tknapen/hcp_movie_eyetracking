@@ -135,28 +135,42 @@ hdf5 = "*"
 [tool.pixi.pypi-dependencies]
 hcpet = { path = ".", editable = true }
 
-# deepMReye feature: its own (older) Python + TF/CUDA + ANTs. Isolated from the
-# analysis env; only materialized in the `deepmreye` environment. See docs/stageB_plan.md.
+# deepMReye feature: its own Python + TF/CUDA + ANTs. Isolated from the analysis env;
+# only materialized in the `deepmreye` environment. See docs/stageB_plan.md.
+# deepMReye 0.5.0 (PyPI, 2026-11-19): Keras 3, Python >= 3.11, TF >= 2.16, antspyx >= 0.6.1;
+# registration is hard-wired to Affine/Affine/SyNAggro (since 0.4). Keras-3 API breaks vs
+# 0.3: generators yield ((X, y),) and load_weights() has no by_name — scripts written for
+# 0.3 (stageB_production_mm.py etc.) need porting before they run here.
 [tool.pixi.feature.deepmreye.dependencies]
-python = "3.10.*"
+python = "3.11.*"
 # GPU TensorFlow from conda-forge: a self-contained CUDA stack (cudatoolkit/cudnn pulled
 # as conda deps), which sidesteps the broken pip `tensorflow[and-cuda]` -> tensorrt-libs
 # resolution. With system-requirements cuda=12 (below) conda-forge selects the GPU build,
 # and it satisfies deepMReye's pip `tensorflow` requirement.
-tensorflow = "2.15.*"
+tensorflow = ">=2.16"
 
-# deepMReye 0.3 needs TF 2.15 (Keras 2.x) + numpy<2 + antspyx<0.5 — the numpy<2 vs the
-# analysis env's numpy>=2.1 is exactly why this env must never co-exist. CUDA 12 matches
-# the lab's Tesla T4 node; scoped to this feature so the default/laptop env is unaffected.
 [tool.pixi.feature.deepmreye.system-requirements]
 cuda = "12"
 
 [tool.pixi.feature.deepmreye.pypi-dependencies]
+deepmreye = "==0.5.0"
+antspyx = ">=0.6.1"
+
+# Legacy deepMReye 0.3 (TF 2.15, Keras 2, numpy<2, antspyx<0.5): the environment every
+# Stage-B model up to 2026-12 was trained and every stageB_all_syn box was cut in. Kept
+# only to reproduce those results: `pixi run -e deepmreye03 ...`.
+[tool.pixi.feature.deepmreye03.dependencies]
+python = "3.10.*"
+tensorflow = "2.15.*"
+
+[tool.pixi.feature.deepmreye03.system-requirements]
+cuda = "12"
+
+[tool.pixi.feature.deepmreye03.pypi-dependencies]
 deepmreye = "==0.3"
 antspyx = "<0.5"
-# tensorflow (+ keras 2.x) comes from conda-forge above with the CUDA build, so it is not
-# listed here; deepMReye's pip `tensorflow` requirement is satisfied by the conda package.
 
 [tool.pixi.environments]
 default = { solve-group = "default" }
 deepmreye = { features = ["deepmreye"], no-default-feature = true }
+deepmreye03 = { features = ["deepmreye03"], no-default-feature = true }
