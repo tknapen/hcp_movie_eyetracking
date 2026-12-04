@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HCP gaze project status</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Spectral:wght@500;600&display=swap">
+<style>
+/* VOICE work: a results report for the PI, conclusion first
+   IDEA the results section of a journal article: the finding as title, numbered figures with captions
+   PICTURE placement before/after per phase-encoding direction, then the old|new eyeball-box gallery
+   COLOUR white / night #0d0e18, ink #14110f, AP blue and PA orange as the two series, old registration in warm grey
+   TYPE Spectral 500 for headings + Inter for text and numbers
+   LAYOUT title and key figures across the top, the placement figure full width beneath; one column of sections, figures breaking wide; phone stacks */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d0e18);--ink:light-dark(#14110f,#e9e8ec);--mute:light-dark(#5d5a57,#a3a1aa);--rule:light-dark(#e4e2de,#262838);--soft:light-dark(#f5f4f1,#151726);--ap:light-dark(#1f6fd1,#5ea2f2);--pa:light-dark(#d4551d,#f08a55);--old:light-dark(#a8a29a,#6b6872);--bad:light-dark(#b3261e,#ff8a80);--el:light-dark(#14110f,#e9e8ec)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Spectral,Georgia,serif;font-weight:500;letter-spacing:-.02em;line-height:1.08;text-wrap:balance;margin:0}
+h1{font-size:clamp(32px,4.4vw,50px);max-width:20ch}
+h2{font-size:clamp(26px,3vw,34px);margin-bottom:10px}
+h3{font-size:20px;margin:26px 0 6px}
+p{max-width:70ch;margin:8px 0}
+a{color:var(--ap)}
+code{font-size:13px;background:var(--soft);padding:1px 5px;border-radius:3px;overflow-wrap:anywhere}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+.band{padding-block:clamp(28px,4vw,56px)}
+.lede{font-size:18px;color:var(--mute);max-width:62ch;margin-top:14px}
+.meta{font-size:13px;color:var(--mute);margin-top:10px}
+.kf{display:grid;grid-template-columns:repeat(auto-fit,minmax(10.5em,1fr));gap:0;margin:28px 0 8px;border-top:1px solid var(--rule)}
+.kf div{padding:14px 18px 14px 0;border-bottom:1px solid var(--rule)}
+.kf b{display:block;font:600 clamp(26px,3vw,34px)/1.1 Inter,sans-serif;letter-spacing:-.02em;white-space:nowrap;font-variant-numeric:tabular-nums}
+.kf b small{font-size:.55em;color:var(--mute);font-weight:500}
+.kf span{font-size:14px;color:var(--mute)}
+.pl{margin-top:18px}
+.pl-row{display:grid;grid-template-columns:12.5em minmax(0,1fr);gap:14px;align-items:center;margin:7px 0}
+.pl-row.gapb{margin-bottom:18px}
+.pl-lab{font-size:14px;text-align:right}
+.pl-lab b{font-weight:600}
+.pl-bar{display:flex;height:34px;border-radius:2px;overflow:hidden;background:var(--soft)}
+.pl-bar i{display:flex;align-items:center;padding-left:8px;font:600 13px Inter,sans-serif;font-style:normal;white-space:nowrap;overflow:hidden}
+.st-placed{color:#fff}
+.st-clipped{background:repeating-linear-gradient(-45deg,var(--c) 0 3px,transparent 3px 7px);color:var(--ink)}
+.st-empty{background:var(--old);color:#fff}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--mute);margin:12px 0 0}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:14px;height:14px;border-radius:2px;display:inline-block}
+nav.toc{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(6px);border-block:1px solid var(--rule)}
+nav.toc .wrap{display:flex;gap:4px 22px;overflow-x:auto;padding-block:10px;font-size:14px}
+nav.toc a{color:var(--ink);text-decoration:none;white-space:nowrap;flex:none;padding:4px 0}
+nav.toc a:hover{color:var(--ap)}
+section{border-bottom:1px solid var(--rule)}
+figure{margin:22px 0 8px}
+figcaption{font-size:14px;color:var(--mute);max-width:80ch;margin-top:8px}
+figcaption b{color:var(--ink);font-weight:600}
+.fig{position:relative;min-height:340px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.fig.short{min-height:220px}
+.fig.grid4{min-height:150px}
+svg text{font:12.5px Inter,sans-serif;fill:var(--mute);paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+svg .ax{stroke:var(--rule)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:10px 36px}
+.sm{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:18px 26px}
+.sm h4{font:600 14px Inter,sans-serif;margin:0 0 2px}
+.sm .fig{min-height:250px}
+table{border-collapse:collapse;font-size:14px;width:100%}
+th,td{padding:7px 10px;border-bottom:1px solid var(--rule);text-align:left;vertical-align:top}
+th{font-weight:600;font-size:13px;color:var(--mute)}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.scroll{overflow-x:auto}
+.stage td:first-child{white-space:nowrap;font-weight:600}
+.tl{list-style:none;padding:0;margin:14px 0;border-left:2px solid var(--rule)}
+.tl li{position:relative;padding:0 0 14px 22px;max-width:78ch}
+.tl li::before{content:"";position:absolute;left:-6px;top:7px;width:10px;height:10px;border-radius:50%;background:var(--bg);border:2px solid var(--old)}
+.tl li.key::before{background:var(--ap);border-color:var(--ap)}
+.tl time{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;margin-right:8px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+.chips button{font:500 14px Inter,sans-serif;min-height:40px;padding:6px 14px;border-radius:20px;border:1px solid var(--rule);background:var(--bg);color:var(--ink);cursor:pointer}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chips button:focus-visible{outline:2px solid var(--ap);outline-offset:2px}
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:14px}
+.card{border:1px solid var(--rule);border-radius:4px;padding:8px;background:var(--soft)}
+.card img{display:block;width:100%;image-rendering:pixelated;border-radius:2px;background:#0f0f0f}
+.card .oh{display:grid;grid-template-columns:1fr 1fr;font-size:12px;color:var(--mute);text-align:center;margin:3px 0 4px}
+.card .id{font-weight:600;font-size:14px}
+.card .ln{font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
+.card .ln b{color:var(--ink);font-weight:600}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:1px 6px;border-radius:3px;color:#fff;margin-right:4px}
+.note{font-size:14px;color:var(--mute)}
+.items{padding-left:20px}
+.items li{margin:8px 0;max-width:78ch}
+.tip{position:fixed;z-index:20;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:6px 9px;border-radius:4px;max-width:260px;opacity:0;transition:opacity .1s}
+.tip.on{opacity:1}
+@media(max-width:600px){.pl-row{grid-template-columns:minmax(0,1fr);gap:3px}.pl-lab{text-align:left}table{font-size:13px}th,td{padding:6px 4px}.fig{min-height:280px}}
+@media(prefers-reduced-motion:no-preference){.pl-bar i{transition:width .6s ease}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+  <h1>The eyeballs are back in the box for both phase-encoding directions</h1>
+  <p class="lede">The PA deficit was a registration failure, not a property of PA data. Re-registering every run put the eyeball box on the orbits, lifted PA recovery close to the AP level, and let one model cover all four movies in the released gaze derivative.</p>
+  <p class="meta" id="built"></p>
+  <div class="kf" id="kf"></div>
+  <figure class="pl" id="fig-placement">
+    <div id="plbars"></div>
+    <div class="legend"><span><i class="sw" style="background:var(--ap)"></i>placed (edge_frac ≤ <span id="gate1"></span>)</span><span><i class="sw" style="background:repeating-linear-gradient(-45deg,var(--ink) 0 2px,transparent 2px 5px)"></i>clipped: the box cuts the orbit</span><span><i class="sw" style="background:var(--old)"></i>empty: no eyeball signal at all</span></div>
+    <figcaption><b>Figure 1. Box placement, all 725 extracted runs.</b> Old = deepMReye's default linear <code>Similarity</code> registration. New = <code>Affine, Affine, SyNAggro</code>, the option deepMReye's own source recommends when registration fails. <code>edge_frac</code> is the share of eyeball-bright voxels touching the box boundary.</figcaption>
+  </figure>
+</div></header>
+
+<nav class="toc" aria-label="Sections"><div class="wrap">
+  <a href="#stand">Where we stand</a><a href="#registration">Registration fix</a><a href="#gallery">Box gallery</a><a href="#recovery">Gaze recovery</a><a href="#release">Release</a><a href="#next">Open items</a>
+</div></nav>
+
+<section class="band" id="stand"><div class="wrap">
+  <h2>The pipeline is complete through a first release; Stage D can start</h2>
+  <div class="scroll"><table class="stage">
+    <thead><tr><th>Stage</th><th>What it does</th><th>State</th></tr></thead>
+    <tbody>
+      <tr><td>A · EyeLink</td><td>Clean in-scanner EyeLink and score it against where people look (C̄).</td><td>Done: 145 GOOD runs from 58 subjects. The flicker cleaner (★2) is still the pool's main limit.</td></tr>
+      <tr><td>C · Offline</td><td>Binocular lab replication (21 subjects) gives the normative trace C̄.</td><td>Done: HCP and offline gaze agree at lag 0.</td></tr>
+      <tr><td>B · deepMReye</td><td>Predict gaze from the eyeball voxels for every run.</td><td>Done: re-registered boxes, one pooled model for all four movies (<code>stageB_mm_syn</code>).</td></tr>
+      <tr><td>Release</td><td>BEP020 gaze derivative, <code>data/derivatives/hcpet-gaze</code>.</td><td id="st-release"></td></tr>
+      <tr><td>D · Analysis</td><td>Confound regression and spatial-attention encoding on the derivative; the <code>hcpet.access</code> API.</td><td>Not started. Phase 2 of <code>docs/data_access_plan.md</code>.</td></tr>
+    </tbody>
+  </table></div>
+  <h3>How PA went from discarded to fixed</h3>
+  <ol class="tl">
+    <li><time>1 Jul</time>Fine-tune on 24 MOVIE2 subjects: no-EyeLink salvage scores r ≈ 0.02 against C̄. Read as "salvage does not work".</li>
+    <li><time>2 Jul</time>Splitting by encoding shows AP held-out r ≈ 0.81 and PA ≈ 0.25. Salvage had only ever been tested on PA, so it was never fairly tested. PA box tSNR is half of AP's, so PA was read as distortion-limited.</li>
+    <li><time>3 Jul</time>AP-only salvage applied to 298 no-EyeLink AP runs: 233 trusted, median r 0.53 against C̄. PA set aside.</li>
+    <li><time>8 Jul</time>You challenged the PA discard: no distortion correction had been applied. A first topup test was confounded by distribution shift.</li>
+    <li><time>21 Aug</time>A clean corrected-on-corrected retrain: topup does not rescue PA (held-out median 0.10 → 0.04).</li>
+    <li class="key"><time>21 Aug</time>After you flagged mis-registered boxes in the dashboards, QA of every box found the cause: only 30% of PA boxes sat on the orbits (AP 88%), and placement predicts recovery (corr −0.81). Pilot re-registration repairs 7 of 7 bad PA boxes and leaves 4 of 4 good AP boxes as they were.</li>
+    <li class="key"><time>22 Aug</time>All 725 runs re-extracted, both encodings retrained on the same cohort, seed and scorer: PA held-out 0.10 → 0.70. One pooled model matches the split pair, so it replaced them. The release goes out with placement as its only gate.</li>
+  </ol>
+</div></section>
+
+<section class="band" id="registration"><div class="wrap">
+  <h2 id="h-reg"></h2>
+  <p>deepMReye registers each run to its template, then cuts a fixed box in template space. When the registration is slightly off, the box cuts through the orbit. It still contains bright tissue, still trains and still gives confident output, and the only existing check (<code>nonzero_frac ≥ 0.05</code>) never noticed. In PA runs the eyeball mass spilled over the top (z) face: a consistent offset, not noise.</p>
+  <figure>
+    <div class="fig" id="f-scatter"></div>
+    <figcaption id="cap-scatter"></figcaption>
+  </figure>
+</div></section>
+
+<section class="band" id="gallery"><div class="wrap">
+  <h2>What the boxes look like before and after</h2>
+  <p>Each card shows the old box on the left and the new box on the right. The top row is an axial projection, where both orbits should appear side by side. The bottom row is a coronal projection with up at the top, where a box cutting the orbit shows as a flat edge. Each image is scaled to its own brightness range, so only shape and position can be compared between runs.</p>
+  <div class="chips" id="chips" role="group" aria-label="Filter the gallery"></div>
+  <div class="gal" id="gal"></div>
+  <p class="note" id="repnote"></p>
+</div></section>
+
+<section class="band" id="recovery"><div class="wrap">
+  <h2>With the box on the orbits, PA recovers gaze nearly as well as AP</h2>
+  <p>Both encodings were retrained on the new boxes with the same frozen cohort, seed, epochs and scorer as before, so the only change is the registration. Held-out runs are scored against the subject's own EyeLink trace. Salvage runs, from subjects without usable EyeLink, are scored against C̄.</p>
+  <div class="sm" id="slopes"></div>
+  <figure><div class="scroll"><table id="t-models"></table></div>
+  <figcaption id="cap-models"></figcaption></figure>
+</div></section>
+
+<section class="band" id="release"><div class="wrap">
+  <h2 id="h-release"></h2>
+  <figure>
+    <div class="fig short" id="f-cover"></div>
+    <div class="legend"><span><i class="sw" style="background:var(--el)"></i>EyeLink (Tier 1)</span><span><i class="sw" style="background:var(--ap)"></i>deepMReye, AP</span><span><i class="sw" style="background:var(--pa)"></i>deepMReye, PA</span><span><i class="sw" style="border:2px solid var(--bad)"></i>withheld (placement)</span></div>
+    <figcaption id="cap-cover"></figcaption>
+  </figure>
+  <div class="two">
+    <figure><div class="fig" id="f-dist"></div><figcaption id="cap-dist"></figcaption></figure>
+    <figure><div class="fig" id="f-then"></div><figcaption id="cap-then"></figcaption></figure>
+  </div>
+  <div class="two">
+    <figure><div class="fig" id="f-euc"></div><figcaption id="cap-euc"></figcaption></figure>
+    <figure><h3 style="margin-top:0">The 20 withheld runs</h3><div class="scroll"><table id="t-withheld"></table></div>
+    <figcaption>Withheld runs appear in <code>coverage.tsv</code> as <code>missing</code>, with the reason, so they stay visible in the release.</figcaption></figure>
+  </div>
+</div></section>
+
+<section class="band" id="next"><div class="wrap">
+  <h2>Open items, in the order they unblock work</h2>
+  <ol class="items">
+    <li><b>Stage D and <code>hcpet.access</code></b>: the derivative is the storage contract. Build <code>GazeSubject</code>/<code>GazeGroup</code> over it (phase 2 of <code>docs/data_access_plan.md</code>).</li>
+    <li><b>Flicker thresholds (★2)</b>: they remove a median 31% of samples and cap the EyeLink pool at 58 subjects. Loosening them regrows labels, then retrain and rescore.</li>
+    <li><b>Graded Tier-1 confidence</b>: released EyeLink confidence is valid/invalid only. Plumb the per-TR valid fraction through from Stage A.</li>
+    <li><b>Salvage validation is not fully subject-blind</b>: subjects 130518 and 145834 also contribute training runs.</li>
+    <li><b>Merge the branch</b>: <code>feat/stage-a-c-gaze-pipeline</code> is 44 commits ahead of <code>main</code>. Some docs still describe PA as weak (CLAUDE.md, production report §7).</li>
+    <li><b>Later</b>: a dynamics-aware Bayesian layer over the deepMReye traces, and applying the model to the resting-state scans from the same sessions.</li>
+  </ol>
+  <h3>Other dashboards on the lab server</h3>
+  <p class="note">In <code>results/dashboard/</code>. They are links when this page is opened from the server.</p>
+  <div class="two"><div><h4>Current</h4><ul class="items" id="dl-current"></ul></div><div><h4>History (superseded)</h4><ul class="items" id="dl-history"></ul></div></div>
+</div></section>
+<div class="tip" id="tip" role="tooltip"></div>
+
+<script>
+{
+const D = /*__DATA__*/null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const f2 = x => x == null ? '–' : (x < 0 ? '−' : '') + Math.abs(x).toFixed(2);
+const f3 = x => x == null ? '–' : x.toFixed(3);
+const pct = (a, b) => { const v = 100 * a / b; return (v > 99 && v < 100 ? v.toFixed(1) : Math.round(v)) + '%'; };
+const med = a => { const v = a.filter(x => x != null && isFinite(x)).sort((p, q) => p - q); if (!v.length) return null; const m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
+const corr = (x, y) => { const n = x.length, mx = x.reduce((a, b) => a + b) / n, my = y.reduce((a, b) => a + b) / n; let sxy = 0, sx = 0, sy = 0; for (let i = 0; i < n; i++) { sxy += (x[i] - mx) * (y[i] - my); sx += (x[i] - mx) ** 2; sy += (y[i] - my) ** 2; } return sxy / Math.sqrt(sx * sy); };
+const ticks = (a, b, n) => { const step = [0.1, 0.2, 0.25, 0.5, 1].find(s => (b - a) / s <= n) ?? 1; const out = []; for (let t = Math.ceil(a / step) * step; t <= b + 1e-9; t += step) out.push(+t.toFixed(2)); return out; };
+const ENC = {AP: 'var(--ap)', PA: 'var(--pa)'};
+const SRC = {eyelink_inscanner: 'EyeLink', deepmreye: 'deepMReye', missing: 'withheld'};
+
+/* ---------- data views ---------- */
+const P = Object.fromEntries(D.placement.map(r => [r.encoding + r.arm, r]));
+const pairs = D.pairs.map(([s, m, e, eo, en, so, sn]) => ({s, m, e, eo, en, so, sn}));
+const pairOf = Object.fromEntries(pairs.map(p => [p.s + p.m, p]));
+const val = D.val.map(([model, s, m, e, role, r]) => ({model, s, m, e, role, r}));
+const rel = D.release.map(([s, m, e, src, q, rn, ro, euc]) => ({s, m, e, src, q, rn, ro, euc}));
+const vmed = (model, e, role) => { const v = val.filter(d => d.model === model && d.e === e && d.role === role && d.r != null); return [med(v.map(d => d.r)), v.length]; };
+const C = D.counts;
+
+/* ---------- tooltip ---------- */
+const tip = $('tip');
+document.addEventListener('pointerover', ev => { const t = ev.target.closest?.('[data-tip]'); if (!t) { tip.classList.remove('on'); return; } tip.textContent = t.dataset.tip; tip.classList.add('on'); });
+document.addEventListener('pointermove', ev => { if (!tip.classList.contains('on')) return; const w = tip.offsetWidth; tip.style.left = Math.min(ev.clientX + 14, innerWidth - w - 8) + 'px'; tip.style.top = (ev.clientY + 14) + 'px'; });
+
+/* ---------- header ---------- */
+$('built').textContent = 'Built ' + D.built + ' from the generated tables on the lab server. Status as of the 22 August 2026 release; nothing has run since.';
+$('gate1').textContent = D.gate;
+const [paOld] = vmed('old_pa', 'PA', 'heldout_good'), [paNew] = vmed('new_mm', 'PA', 'heldout_good');
+const [apSalOld] = vmed('old_ap', 'AP', 'salvage_noeyelink'), [apSalNew] = vmed('new_mm', 'AP', 'salvage_noeyelink');
+$('kf').innerHTML = [
+  [pct(P.PAold.placed, P.PAold.n) + ' → ' + pct(P.PAnew.placed, P.PAnew.n), 'PA boxes on the orbits (n = ' + P.PAnew.n + ')'],
+  [f2(paOld) + ' → ' + f2(paNew), 'PA held-out r vs own EyeLink, median'],
+  [f2(apSalOld) + ' → ' + f2(apSalNew), 'AP salvage r vs C̄, validation median'],
+  [C.runs + ' <small>runs</small>', C.subjects + ' subjects released; ' + C.all_four + ' with all four movies'],
+].map(([b, s]) => `<div><b>${b}</b><span>${esc(s)}</span></div>`).join('');
+$('st-release').textContent = `Released 22 Aug: ${C.runs} runs (${C.eyelink} EyeLink + ${C.deepmreye} deepMReye) from ${C.subjects} subjects; ${C.withheld} withheld for placement.`;
+
+$('plbars').innerHTML = ['AP', 'PA'].flatMap(e => ['old', 'new'].map(a => {
+  const r = P[e + a], seg = (k, cls) => { const w = 100 * r[k] / r.n; return r[k] ? `<i class="st-${cls}" style="width:${w}%;--c:${ENC[e]};${cls === 'placed' ? 'background:' + ENC[e] : ''}" data-tip="${e}, ${a} registration: ${r[k]} ${k} (${w.toFixed(1)}%)">${w > 7 ? r[k] : ''}</i>` : ''; };
+  return `<div class="pl-row${a === 'new' && e === 'AP' ? ' gapb' : ''}"><div class="pl-lab"><b>${e}</b> · ${a === 'old' ? 'old (Similarity)' : 'new (SyNAggro)'} <span style="color:var(--mute)">${pct(r.placed, r.n)}</span></div><div class="pl-bar">${seg('placed', 'placed')}${seg('clipped', 'clipped')}${seg('empty', 'empty')}</div></div>`;
+})).join('');
+
+/* ---------- drawing helper ---------- */
+const svgIn = (host, fn) => { const draw = () => { const W = host.clientWidth, H = host.clientHeight; if (!W) return; host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img">${fn(W, H)}</svg>`; }; const ro = new ResizeObserver(draw); ro.observe(host); };
+const sx = v => Math.sqrt(Math.max(0, v));
+
+/* ---------- Fig 2: edge_frac old vs new ---------- */
+{
+  const pts = pairs.filter(p => p.so !== 'empty' && p.eo != null && p.en != null);
+  const max = Math.max(0.45, ...pts.map(p => Math.max(p.eo, p.en)));
+  const rep = e => pairs.filter(p => p.e === e && p.so !== 'placed' && p.sn === 'placed').length;
+  const broke = pairs.filter(p => p.so === 'placed' && p.sn !== 'placed').length;
+  const ticks = [0, 0.01, 0.05, 0.1, 0.2, 0.4].filter(t => t <= max);
+  svgIn($('f-scatter'), (W, H) => {
+    const m = {l: 54, r: 16, t: 14, b: 44}, w = W - m.l - m.r, h = H - m.t - m.b;
+    const X = v => m.l + w * sx(v) / sx(max), Y = v => m.t + h - h * sx(v) / sx(max);
+    const g = D.gate;
+    let s = `<rect x="${X(g)}" y="${m.t}" width="${X(max) - X(g)}" height="${Y(g) - m.t}" fill="var(--bad)" opacity=".06"/>`;
+    s += `<rect x="${X(g)}" y="${Y(g)}" width="${X(max) - X(g)}" height="${m.t + h - Y(g)}" fill="var(--ap)" opacity=".05"/>`;
+    for (const t of ticks) { if (W < 520 && (t === 0.01 || t === 0.1)) continue; s += `<line class="ax" x1="${X(t)}" x2="${X(t)}" y1="${m.t}" y2="${m.t + h}"/><line class="ax" x1="${m.l}" x2="${m.l + w}" y1="${Y(t)}" y2="${Y(t)}"/><text x="${X(t)}" y="${m.t + h + 17}" text-anchor="middle">${t}</text><text x="${m.l - 7}" y="${Y(t) + 4}" text-anchor="end">${t}</text>`; }
+    s += `<line x1="${X(g)}" x2="${X(g)}" y1="${m.t}" y2="${m.t + h}" stroke="var(--ink)" stroke-dasharray="3 3"/><line x1="${m.l}" x2="${m.l + w}" y1="${Y(g)}" y2="${Y(g)}" stroke="var(--ink)" stroke-dasharray="3 3"/>`;
+    s += pts.map(p => `<circle cx="${X(p.eo)}" cy="${Y(p.en)}" r="3.4" fill="${ENC[p.e]}" fill-opacity=".6" data-tip="${p.s} ${p.m} (${p.e}): ${p.eo.toFixed(3)} → ${p.en.toFixed(3)}"/>`).join('');
+    s += `<text x="${m.l + w / 2}" y="${H - 6}" text-anchor="middle" style="fill:var(--ink)">edge_frac, old registration (√ scale)</text>`;
+    s += `<text transform="translate(14 ${m.t + h / 2}) rotate(-90)" text-anchor="middle" style="fill:var(--ink)">edge_frac, new</text>`;
+    s += `<text x="${X(max) - 6}" y="${Y(g) + 18}" text-anchor="end" style="fill:var(--ink)">repaired</text><text x="${X(max) - 6}" y="${m.t + 16}" text-anchor="end" style="fill:var(--bad)">still clipped</text>`;
+    return s;
+  });
+  const bad = pairs.filter(p => p.so !== 'placed').length;
+  $('h-reg').textContent = `Re-registration repaired ${rep('PA') + rep('AP')} of the ${bad} misplaced or empty boxes, and moved ${broke} placed boxes past the gate`;
+  $('cap-scatter').innerHTML = `<b>Figure 2. Each run's box, old registration against new</b> (${pts.length} runs that had a box under both; the ${P.APold.empty + P.PAold.empty} empty old boxes are in the gallery). Dashed lines mark the ${D.gate} gate. Repaired, clipped or empty to placed: <b>${rep('PA')} PA</b> and <b>${rep('AP')} AP</b> runs. Placed to not placed: <b>${broke}</b>. Median edge_frac: PA ${f3(P.PAold.median_edge)} → ${f3(P.PAnew.median_edge)}, AP ${f3(P.APold.median_edge)} → ${f3(P.APnew.median_edge)}.`;
+}
+
+/* ---------- gallery ---------- */
+{
+  const G = {all: 'All', rescued: 'Rescued from empty', pa_clipped: 'Worst PA, old', ap_clipped: 'Worst AP, old', rejected: 'Still rejected', both_placed: 'Placed in both (control)'};
+  const cnt = k => k === 'all' ? D.gallery.length : D.gallery.filter(c => c.g === k).length;
+  let cur = 'all';
+  const draw = () => {
+    $('chips').innerHTML = Object.keys(G).map(k => `<button type="button" id="chip-${k}" data-k="${k}" aria-pressed="${k === cur}">${G[k]} <span style="opacity:.6">${cnt(k)}</span></button>`).join('');
+    $('gal').innerHTML = D.gallery.filter(c => cur === 'all' || c.g === cur).map(c => {
+      const outcome = c.src === 'deepmreye' ? `released, r vs C̄ <b>${f2(c.r)}</b>` : c.src === 'eyelink_inscanner' ? 'released from EyeLink' : '<b style="color:var(--bad)">withheld</b>';
+      return `<div class="card"><img src="${esc(c.img)}" alt="Old and new eyeball box, ${esc(c.s)} ${esc(c.m)}" loading="lazy"><div class="oh"><span>old</span><span>new</span></div><div class="id"><span class="tag" style="background:${ENC[c.e]}">${esc(c.e)}</span>${esc(c.s)} · ${esc(c.m)}</div><div class="ln">edge_frac <b>${c.so === 'empty' ? 'empty' : f3(c.eo)}</b> → <b>${f3(c.en)}</b></div><div class="ln">${outcome}</div></div>`;
+    }).join('');
+  };
+  $('chips').addEventListener('click', ev => { const b = ev.target.closest('button'); if (!b) return; cur = b.dataset.k; draw(); });
+  draw();
+  $('repnote').innerHTML = `The full deepMReye report for every run (all 725) is on the server in <code>data/generated/stageB_all_syn/report_&lt;run&gt;.html</code>, about 5 MB each.`;
+}
+
+/* ---------- Fig 3: recovery slopegraphs ---------- */
+{
+  const panels = [['heldout_good', 'PA', 'Held-out PA, vs own EyeLink'], ['heldout_good', 'AP', 'Held-out AP, vs own EyeLink'], ['salvage_noeyelink', 'PA', 'Salvage PA, vs C̄'], ['salvage_noeyelink', 'AP', 'Salvage AP, vs C̄']];
+  const cols = [['old', e => 'old_' + e.toLowerCase()], ['new', e => 'new_' + e.toLowerCase()], ['pooled', () => 'new_mm']];
+  $('slopes').innerHTML = panels.map(([role, e, lab], i) => { const a = vmed(cols[0][1](e), e, role)[0], b = vmed('new_mm', e, role)[0]; return `<div><h4>${lab}</h4><div class="note">median ${f2(a)} → ${f2(b)}</div><div class="fig" id="sl-${i}"></div></div>`; }).join('');
+  panels.forEach(([role, e], i) => {
+    const runs = {};
+    for (const d of val) if (d.role === role && d.e === e) (runs[d.s + ' ' + d.m] ??= {})[d.model] = d.r;
+    const keys = cols.map(([, k]) => k(e));
+    svgIn($('sl-' + i), (W, H) => {
+      const m = {l: 40, r: 30, t: 14, b: 30}, w = W - m.l - m.r, h = H - m.t - m.b;
+      const X = j => m.l + w * j / 2, Y = v => m.t + h * (1 - (v + 0.3) / 1.3);
+      let s = [-0.2, 0, 0.2, 0.4, 0.6, 0.8, 1].map(t => `<line class="ax" x1="${m.l}" x2="${m.l + w}" y1="${Y(t)}" y2="${Y(t)}"/><text x="${m.l - 6}" y="${Y(t) + 4}" text-anchor="end">${t.toFixed(1)}</text>`).join('');
+      if (role === 'salvage_noeyelink' && D.ceiling != null) s += `<line x1="${m.l}" x2="${m.l + w}" y1="${Y(D.ceiling)}" y2="${Y(D.ceiling)}" stroke="var(--ink)" stroke-dasharray="4 3"/><text x="${m.l + 4}" y="${Y(D.ceiling) - 6}">ref ${f2(D.ceiling)}</text>`;
+      s += cols.map(([lab], j) => `<text x="${X(j)}" y="${H - 8}" text-anchor="middle" style="fill:var(--ink)">${lab}</text>`).join('');
+      for (const [id, r] of Object.entries(runs)) {
+        const pts = keys.map((k, j) => r[k] == null ? null : [X(j), Y(r[k])]);
+        const segs = [];
+        for (let j = 0; j < 2; j++) if (pts[j] && pts[j + 1]) segs.push(`M${pts[j]}L${pts[j + 1]}`);
+        const tipT = `${id}: ` + keys.map((k, j) => cols[j][0] + ' ' + f2(r[k])).join(', ');
+        s += `<path d="${segs.join('')}" stroke="var(--old)" stroke-width="1.2" fill="none" opacity=".7"/>`;
+        s += pts.map((q, j) => q ? `<circle cx="${q[0]}" cy="${q[1]}" r="3.2" fill="${j === 0 ? 'var(--old)' : ENC[e]}" data-tip="${esc(tipT)}"/>` : '').join('');
+      }
+      const meds = keys.map(k => med(Object.values(runs).map(r => r[k])));
+      s += `<path d="${meds.map((v, j) => (j ? 'L' : 'M') + X(j) + ',' + Y(v)).join('')}" stroke="${ENC[e]}" stroke-width="3.5" fill="none"/>`;
+      return s;
+    });
+  });
+  const rows = panels.map(([role, e, lab]) => `<tr><td>${lab}</td>${cols.map(([, k]) => { const [v, n] = vmed(k(e), e, role); return `<td class="n">${f2(v)} <span style="color:var(--mute)">(${n})</span></td>`; }).join('')}</tr>`).join('');
+  $('t-models').innerHTML = `<thead><tr><th>Median r (n runs)</th><th class="n">old boxes, split models</th><th class="n">new boxes, split models</th><th class="n">new boxes, pooled (production)</th></tr></thead><tbody>${rows}</tbody>`;
+  $('cap-models').innerHTML = `<b>Figure 3.</b> Each line is one run: grey dot = old boxes, coloured dots = new boxes (split AP/PA models, then the single pooled model). The thick line joins the medians. Runs that could not be scored under the old boxes (empty) start at "new". The pooled model is within 0.02 of the split pair everywhere, so the AP/PA split is retired. "ref" = median r against C̄ for held-out runs from subjects with good EyeLink: about as high as a salvage run can score against C̄.`;
+}
+
+/* ---------- release ---------- */
+{
+  const subs = [...new Set(rel.map(d => d.s))];
+  const by = Object.fromEntries(subs.map(s => [s, {}]));
+  for (const d of rel) by[d.s][d.m] = d;
+  const nRel = s => Object.values(by[s]).filter(d => d.src !== 'missing').length;
+  const nEl = s => Object.values(by[s]).filter(d => d.src === 'eyelink_inscanner').length;
+  subs.sort((a, b) => nRel(b) - nRel(a) || nEl(b) - nEl(a) || a.localeCompare(b));
+  $('h-release').textContent = `${C.runs} runs released from ${C.subjects} subjects; ${C.all_four} subjects have gaze for all four movies`;
+  const MOV = ['MOVIE1', 'MOVIE2', 'MOVIE3', 'MOVIE4'];
+  svgIn($('f-cover'), (W, H) => {
+    const m = {l: 96, r: 6, t: 8, b: 22}, cw = (W - m.l - m.r) / subs.length, ch = (H - m.t - m.b) / 4;
+    let s = MOV.map((mv, i) => `<text x="${m.l - 8}" y="${m.t + ch * (i + .5) + 4}" text-anchor="end" style="fill:var(--ink)">${mv} · ${i === 0 || i === 3 ? 'AP' : 'PA'}</text>`).join('');
+    subs.forEach((sub, j) => MOV.forEach((mv, i) => {
+      const d = by[sub][mv]; if (!d) return;
+      const x = m.l + j * cw, y = m.t + i * ch, g = Math.min(1, cw * .2);
+      const fill = d.src === 'eyelink_inscanner' ? 'var(--el)' : d.src === 'deepmreye' ? ENC[d.e] : 'none';
+      const t = `${sub} ${mv}: ${SRC[d.src]}${d.rn != null && d.src === 'deepmreye' ? ', r vs C̄ ' + f2(d.rn) : ''}`;
+      s += d.src === 'missing' ? `<rect x="${x + 1}" y="${y + 2}" width="${Math.max(1, cw - 2)}" height="${ch - 4}" fill="none" stroke="var(--bad)" stroke-width="1.5" data-tip="${t}"/>` : `<rect x="${x}" y="${y + 1}" width="${Math.max(.6, cw - g)}" height="${ch - 2}" fill="${fill}" data-tip="${t}"/>`;
+    }));
+    s += `<text x="${m.l}" y="${H - 5}">${subs.length} subjects, most complete first</text>`;
+    return s;
+  });
+  $('cap-cover').innerHTML = `<b>Figure 4. What the derivative holds for each subject (column) and movie (row).</b> ${C.eyelink} runs come from in-scanner EyeLink and ${C.deepmreye} from deepMReye. The only release gate is box placement. Blank cells: no box was extracted for that run.`;
+
+  // r vs C̄ distribution per encoding
+  const dm = rel.filter(d => d.src === 'deepmreye' && d.rn != null);
+  svgIn($('f-dist'), (W, H) => {
+    const m = {l: 40, r: 12, t: 12, b: 38}, w = W - m.l - m.r, rowH = (H - m.t - m.b) / 2;
+    const lo = -0.4, hi = 1, bw = 0.05, nb = Math.round((hi - lo) / bw), X = v => m.l + w * (v - lo) / (hi - lo);
+    let s = '';
+    ['AP', 'PA'].forEach((e, i) => {
+      const v = dm.filter(d => d.e === e).map(d => d.rn), bins = new Array(nb).fill(0);
+      for (const x of v) bins[Math.min(nb - 1, Math.max(0, Math.floor((x - lo) / bw)))]++;
+      const top = Math.max(...bins), base = m.t + rowH * (i + 1) - 6, bh = rowH - 26;
+      s += bins.map((c, k) => c ? `<rect x="${X(lo + k * bw) + 0.5}" y="${base - bh * c / top}" width="${Math.max(1, X(lo + bw) - X(lo) - 1)}" height="${bh * c / top}" fill="${ENC[e]}" data-tip="${e}: ${c} runs with r in [${(lo + k * bw).toFixed(2)}, ${(lo + (k + 1) * bw).toFixed(2)})"/>` : '').join('');
+      const md = med(v);
+      s += `<line x1="${X(md)}" x2="${X(md)}" y1="${base - bh - 4}" y2="${base}" stroke="var(--ink)" stroke-width="2"/><text x="${X(md) + 5}" y="${base - bh + 8}" style="fill:var(--ink);font-weight:600">${e} median ${f2(md)} · n ${v.length}</text>`;
+      s += `<line class="ax" x1="${m.l}" x2="${m.l + w}" y1="${base}" y2="${base}"/>`;
+    });
+    if (D.ceiling != null) s += `<line x1="${X(D.ceiling)}" x2="${X(D.ceiling)}" y1="${m.t}" y2="${H - m.b}" stroke="var(--ink)" stroke-dasharray="4 3"/>`;
+    s += [-0.2, 0, 0.2, 0.4, 0.6, 0.8, 1].map(t => `<text x="${X(t)}" y="${H - m.b + 16}" text-anchor="middle">${t.toFixed(1)}</text>`).join('');
+    s += `<text x="${m.l + w / 2}" y="${H - 4}" text-anchor="middle" style="fill:var(--ink)">r vs C̄ per released deepMReye run</text>`;
+    return s;
+  });
+  $('cap-dist').innerHTML = `<b>Figure 5. Quality of every released deepMReye run</b>, scored against C̄. The dashed line is the reference (${f2(D.ceiling)}): held-out subjects with good EyeLink, scored the same way. PA, which was previously not released at all, now ships ${dm.filter(d => d.e === 'PA').length} runs.`;
+
+  // AP salvage: July release vs now, coloured by old placement
+  const tn = rel.filter(d => d.src === 'deepmreye' && d.ro != null && d.rn != null).map(d => ({...d, so: pairOf[d.s + d.m]?.so}));
+  const grp = k => tn.filter(d => k === 'placed' ? d.so === 'placed' : d.so !== 'placed');
+  const dmed = a => med(a.map(d => d.rn - d.ro));
+  svgIn($('f-then'), (W, H) => {
+    const m = {l: 44, r: 12, t: 12, b: 40}, w = W - m.l - m.r, h = H - m.t - m.b, lo = -0.4, hi = 1;
+    const X = v => m.l + w * (v - lo) / (hi - lo), Y = v => m.t + h * (1 - (v - lo) / (hi - lo));
+    let s = [-0.2, 0, 0.2, 0.4, 0.6, 0.8, 1].map(t => `<line class="ax" x1="${X(t)}" x2="${X(t)}" y1="${m.t}" y2="${m.t + h}"/><line class="ax" x1="${m.l}" x2="${m.l + w}" y1="${Y(t)}" y2="${Y(t)}"/><text x="${X(t)}" y="${m.t + h + 16}" text-anchor="middle">${W < 520 && t * 10 % 4 ? '' : t.toFixed(1)}</text><text x="${m.l - 6}" y="${Y(t) + 4}" text-anchor="end">${t.toFixed(1)}</text>`).join('');
+    s += `<line x1="${X(lo)}" y1="${Y(lo)}" x2="${X(hi)}" y2="${Y(hi)}" stroke="var(--ink)" stroke-dasharray="3 3"/>`;
+    s += [...grp('placed'), ...grp('clipped')].map(d => `<circle cx="${X(d.ro)}" cy="${Y(d.rn)}" r="3.3" fill="${d.so === 'placed' ? 'var(--old)' : 'var(--bad)'}" fill-opacity="${d.so === 'placed' ? .5 : .85}" data-tip="${d.s} ${d.m}: July ${f2(d.ro)} → now ${f2(d.rn)} (old box ${d.so})"/>`).join('');
+    s += `<text x="${m.l + w / 2}" y="${H - 4}" text-anchor="middle" style="fill:var(--ink)">r vs C̄, July AP release (old boxes)</text><text transform="translate(12 ${m.t + h / 2}) rotate(-90)" text-anchor="middle" style="fill:var(--ink)">r vs C̄, now</text>`;
+    return s;
+  });
+  $('cap-then').innerHTML = `<b>Figure 6. The ${tn.length} AP runs released in July, then and now.</b> <span style="color:var(--bad);font-weight:600">Red</span>: the old box was clipped or empty (${grp('clipped').length} runs). Median change <b>${f2(dmed(grp('clipped')))}</b>. Grey: the old box was already placed (${grp('placed').length} runs), median change <b>${f2(dmed(grp('placed')))}</b>. Across all ${tn.length} runs the median goes from ${f2(med(tn.map(d => d.ro)))} to ${f2(med(tn.map(d => d.rn)))}, a smaller gain than the 16-run validation suggests (${f2(apSalOld)} → ${f2(apSalNew)}): the improvement is concentrated in the repaired boxes. The July model was AP-only and the current one is pooled, so this compares two releases, not a controlled experiment.`;
+
+  // euc vs r
+  const eu = dm.filter(d => d.euc != null);
+  const exts = [Math.min(...eu.map(d => d.euc)), Math.max(...eu.map(d => d.euc))];
+  svgIn($('f-euc'), (W, H) => {
+    const m = {l: 44, r: 12, t: 12, b: 40}, w = W - m.l - m.r, h = H - m.t - m.b, lo = -0.4, hi = 1;
+    const X = v => m.l + w * (v - exts[0]) / (exts[1] - exts[0]), Y = v => m.t + h * (1 - (v - lo) / (hi - lo));
+    const xt = ticks(exts[0], exts[1], W < 520 ? 3 : 6);
+    let s = [-0.2, 0, 0.2, 0.4, 0.6, 0.8, 1].map(t => `<line class="ax" x1="${m.l}" x2="${m.l + w}" y1="${Y(t)}" y2="${Y(t)}"/><text x="${m.l - 6}" y="${Y(t) + 4}" text-anchor="end">${t.toFixed(1)}</text>`).join('');
+    s += xt.map(t => `<text x="${X(t)}" y="${m.t + h + 16}" text-anchor="middle">${t}</text>`).join('');
+    s += `<line x1="${X(1.6)}" x2="${X(1.6)}" y1="${m.t}" y2="${m.t + h}" stroke="var(--ink)" stroke-dasharray="3 3"/><text x="${X(1.6) - 5}" y="${m.t + 12}" text-anchor="end">old gate 1.6</text>`;
+    s += eu.map(d => `<circle cx="${X(d.euc)}" cy="${Y(d.rn)}" r="3" fill="${ENC[d.e]}" fill-opacity=".5" data-tip="${d.s} ${d.m}: euc ${d.euc.toFixed(2)}, r ${f2(d.rn)}"/>`).join('');
+    s += `<text x="${m.l + w / 2}" y="${H - 4}" text-anchor="middle" style="fill:var(--ink)">euc, the model's own uncertainty (run median)</text><text transform="translate(12 ${m.t + h / 2}) rotate(-90)" text-anchor="middle" style="fill:var(--ink)">r vs C̄</text>`;
+    return s;
+  });
+  const ce = e => { const v = eu.filter(d => d.e === e); return corr(v.map(d => d.euc), v.map(d => d.rn)); };
+  $('cap-euc').innerHTML = `<b>Figure 7. Why the release is gated on placement and not on confidence (★★14).</b> Once the boxes were fixed, <code>euc</code> stopped predicting quality: corr(euc, r) = <b>${f2(ce('AP'))}</b> AP, <b>${f2(ce('PA'))}</b> PA. Keeping the old euc ≤ 1.6 gate would drop ${pct(eu.filter(d => d.euc > 1.6).length, eu.length)} of runs without improving quality. euc still ships as a per-TR advisory channel.`;
+
+  const wh = rel.filter(d => d.src === 'missing').map(d => ({...d, p: pairOf[d.s + d.m]})).sort((a, b) => (b.p?.en ?? 0) - (a.p?.en ?? 0));
+  $('t-withheld').innerHTML = `<thead><tr><th>Subject</th><th>Movie</th><th>Enc.</th><th class="n">edge_frac new</th><th class="n">old</th></tr></thead><tbody>${wh.map(d => `<tr><td>${esc(d.s)}</td><td>${esc(d.m)}</td><td>${esc(d.e)}</td><td class="n">${f3(d.p?.en)}</td><td class="n">${d.p?.so === 'empty' ? 'empty' : f3(d.p?.eo)}</td></tr>`).join('')}</tbody>`;
+}
+
+/* ---------- dashboard index ---------- */
+{
+  const local = location.protocol === 'file:' || /\/results\/dashboard\/status\//.test(location.pathname);
+  for (const k of ['current', 'history']) $('dl-' + k).innerHTML = D.dashboards[k].map(([f, d]) => `<li>${local ? `<a href="../${esc(f)}">${esc(f)}</a>` : `<code>${esc(f)}</code>`}: ${esc(d)}</li>`).join('');
+}
+}
+</script>
+</body>
+</html>

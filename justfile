@@ -78,6 +78,11 @@ pa-decision:
     uv run marimo export html notebooks/02_pa_decision.py -o results/dashboard/dash_pa_decision.html
 
 
+# Build the project-status site (results/dashboard/status/): placement before/after
+# registration, recovery, release coverage. CPU only; reads data/generated + the derivative.
+dashboards:
+    uv run python scripts/build_status_site.py
+
 # Gate-0 triage: tabulate HCP eyetrack_summary.csv usability (eyefrac/TRcount).
 # With no arg, uses HCPET_HCP_RAW_ROOT from .env/project.yaml.
 gate0-summary root="":
@@ -87,3 +92,7 @@ gate0-summary root="":
 # With no arg, globs MOVIE EPIs under the configured HCP root.
 gate0-fov glob="":
     uv run python -m hcpet.cli gate0-fov {{glob}}
+
+# Eyeball-box review page (all re-registered boxes; verdicts live in the artifact)
+box-review:
+    uv run python scripts/build_box_review.py

@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eyeball box review</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: clinical reading room — quiet chrome, the scans carry the page.
+   IDEA: a radiologist's light box: film tiles on black, a grease-pencil verdict on each.
+   PICTURE: the eyeball boxes themselves, nearest-neighbour upscaled, every run on the board.
+   COLOUR and TYPE: stone ground / charcoal night, black film wells; four verdict colours only; Schibsted Grotesk.
+   LAYOUT: sticky header with progress and filters; a grid of films, or one film large with its slices. */
+:root{color-scheme:light dark;--bg:light-dark(#e9e6e1,#151412);--panel:light-dark(#fff,#1f1d1a);--ink:light-dark(#151412,#ece8e2);--mute:light-dark(#5f5a53,#a59f96);--line:light-dark(#d3cec6,#35322d);--film:#050505;--acc:light-dark(#151412,#ece8e2);
+--good:light-dark(#1f8a5b,#3fbf85);--clipped:light-dark(#b97800,#f0b43a);--off:light-dark(#c42d2d,#f06a5d);--unsure:light-dark(#6a5fc4,#a197f0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip;font-variant-numeric:tabular-nums}
+button,input,select{font:inherit;color:inherit}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:12px max(3vw,14px) 10px}
+.row{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
+h1{font-size:22px;line-height:1.1;margin:0;font-weight:700;text-wrap:balance}
+.sub{color:var(--mute);font-size:13px}
+.prog{flex:1 1 300px;display:grid;gap:4px}
+.prog b{font-size:20px}
+.bar{display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--line)}
+.bar i{display:block;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--mute)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+.chip{font-size:13px;padding:3px 9px;border-radius:99px;border:1px solid var(--line);color:var(--mute)}
+.chip.warn{border-color:var(--clipped);color:var(--ink)}
+.chip.err{border-color:var(--off);color:var(--ink)}
+.btn{min-height:36px;padding:5px 12px;border:1px solid var(--line);background:var(--panel);border-radius:6px;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:var(--mute)}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.pri{background:var(--acc);color:var(--bg);border-color:var(--acc);font-weight:500}
+.btn:focus-visible,.tile:focus-visible,select:focus-visible,input:focus-visible,.seg button:focus-visible,.big button:focus-visible{outline:2px solid var(--unsure);outline-offset:2px}
+.tools{margin-top:10px;gap:8px 14px}
+.tools label{font-size:13px;color:var(--mute);display:flex;gap:6px;align-items:center}
+select,input[type=search],input[type=text]{min-height:36px;border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:4px 8px;font-size:16px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;background:var(--panel);padding:6px 14px;min-height:36px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--acc);color:var(--bg)}
+.keys{font-size:13px;color:var(--mute);margin-top:8px;line-height:1.9}
+kbd{font:12px/1 "Schibsted Grotesk",sans-serif;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:2px 5px;background:var(--panel);color:var(--ink)}
+main{padding:16px max(3vw,14px) 60px}
+.spr{background-color:var(--film);background-repeat:no-repeat;image-rendering:pixelated;display:block}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(var(--tw),1fr))}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px;display:grid;gap:5px;cursor:pointer;position:relative;outline:none;align-content:start}
+.tile .spr{border-radius:3px;margin-inline:auto}
+.tile[data-v]{border-width:2px;padding:5px}
+.tile.sel{box-shadow:0 0 0 3px var(--unsure)}
+.cap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 6px;font-size:13px;line-height:1.25}
+.cap .m{color:var(--mute);white-space:nowrap}
+.fail{color:var(--off);font-weight:500}
+.vb{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.vb button{min-height:30px;border:1px solid var(--line);background:transparent;border-radius:5px;cursor:pointer;font-size:12px;padding:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vb button[aria-pressed=true],.big button[aria-pressed=true]{color:#fff;border-color:transparent}
+.good[aria-pressed=true]{background:var(--good)}.off[aria-pressed=true]{background:var(--off)}.unsure[aria-pressed=true]{background:var(--unsure)}
+.vb .clipped[aria-pressed=true],.big .clipped[aria-pressed=true]{background:var(--clipped);color:#111}
+.tile[data-v=good]{border-color:var(--good)}.tile[data-v=clipped]{border-color:var(--clipped)}.tile[data-v=off]{border-color:var(--off)}.tile[data-v=unsure]{border-color:var(--unsure)}
+.pager{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin:0 0 12px}
+.pager .info{color:var(--mute);font-size:14px}
+.empty{padding:40px 0;color:var(--mute)}
+.one{display:grid;gap:18px;grid-template-columns:minmax(0,auto) minmax(260px,350px);align-items:start;justify-content:start}
+.well{background:var(--film);border-radius:8px;padding:12px;color:#d8d4cc;display:grid;gap:8px;justify-items:start}
+.well .lab{font-size:13px;color:#b3ada4}
+.ortho{position:relative}
+.ortho .q{position:absolute;font-size:12px;color:#e3ded6;background:#000a;padding:1px 5px;border-radius:3px;pointer-events:none;max-width:45%}
+.side{display:grid;gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.card h2{font-size:20px;margin:0 0 2px;line-height:1.15}
+table{border-collapse:collapse;width:100%;font-size:14px}
+td{padding:4px 0;border-bottom:1px solid var(--line);vertical-align:top}td:last-child{text-align:right;padding-left:10px;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+.big{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px}
+.big button{min-height:52px;border-radius:7px;border:1px solid var(--line);background:var(--panel);cursor:pointer;text-align:left;padding:6px 10px;font-weight:500}
+.big button small{display:block;font-weight:400;color:var(--mute);font-size:12px;line-height:1.25}
+.big button[aria-pressed=true] small{color:inherit;opacity:.85}
+.nav{display:flex;gap:8px;align-items:center;justify-content:space-between}
+.path{font-size:12px;color:var(--mute);overflow-wrap:anywhere}
+.rep{font-size:13px;color:var(--ink);text-underline-offset:2px;white-space:nowrap}
+.old{font-size:12px;color:var(--clipped)}
+.repwrap{grid-column:1/-1;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px;display:grid;gap:8px}
+.repwrap h3{margin:0;font-size:17px}
+.repwrap iframe{width:100%;height:660px;border:0;border-radius:6px;background:#000}
+@media(max-width:860px){.one{grid-template-columns:minmax(0,1fr)}h1{font-size:19px}}
+@media(max-width:600px){.keys{display:none}header{position:static}}
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <div>
+      <h1>Eyeball box review</h1>
+      <div class="sub" id="sub">deepMReye eyeball boxes, one per run</div>
+    </div>
+    <div class="prog">
+      <div><b id="nrev">0</b> <span class="sub" id="ntot">reviewed</span></div>
+      <div class="bar" id="bar" aria-hidden="true"></div>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div class="row" style="gap:8px">
+      <span class="chip" id="store">Connecting to the verdict store…</span>
+      <button class="btn" id="copy" type="button">Copy TSV</button>
+      <button class="btn" id="dl" type="button" hidden>Download CSV</button>
+    </div>
+  </div>
+  <div class="row tools">
+    <div class="seg" role="group" aria-label="View"><button type="button" id="vGrid" aria-pressed="true">Grid</button><button type="button" id="vOne" aria-pressed="false">One run</button></div>
+    <label>Encoding <select id="fEnc"><option value="">All</option><option>AP</option><option>PA</option></select></label>
+    <label>Placement gate <select id="fGate"><option value="">All</option><option value="pass">Passed</option><option value="fail">Failed (clipped or empty)</option><option value="rescued">Rescued by re-registration</option></select></label>
+    <label>Verdict <select id="fVer"><option value="">All</option><option value="none">Not reviewed</option><option value="good">Good</option><option value="flag">Clipped, off target or unsure</option></select></label>
+    <label>Release <select id="fSrc"><option value="">All</option><option value="deepmreye">deepMReye trace</option><option value="eyelink_inscanner">EyeLink trace</option><option value="missing">Withheld</option></select></label>
+    <label>Sort <select id="fSort"><option value="sus">Most suspicious first</option><option value="run">Subject, movie</option></select></label>
+    <label>Subject <input type="search" id="fSub" placeholder="e.g. 1006" size="7" inputmode="numeric"></label>
+    <label>Tile size <select id="fZoom"><option value="2">S</option><option value="3">M</option><option value="4">L</option><option value="5">XL</option></select></label>
+  </div>
+  <div class="keys" id="keys"></div>
+</header>
+<main id="main"><p class="empty">Loading…</p></main>
+<script>const D=/*__DATA__*/null;</script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const VERD=[['good','Good','both eyeballs whole and inside the box','1'],['clipped','Clipped','an eyeball cut by a box face','2'],['off','Off target','box misses the eyes','3'],['unsure','Unsure','come back to it','4']];
+const VSET=new Set(VERD.map(v=>v[0]));
+const SRC={deepmreye:'deepMReye trace',eyelink_inscanner:'EyeLink trace',missing:'withheld'};
+const runs=D.runs.map((r,i)=>({i,base:r[0],s:r[1],m:r[2],e:r[3],sn:r[4],so:r[5],en:r[6],eo:r[7],bal:r[8],tsnr:r[9],blobs:r[10],src:r[11],rel:r[12],r:r[13],rep:r[14]}));
+const byBase=new Map(runs.map(r=>[r.base,r]));
+const V=new Map(); // base -> {v, note, at}
+const LS='hcpet-box-review-v1';
+const lsGet=k=>{try{return JSON.parse(localStorage.getItem(k)||'{}')||{}}catch{return {}}};
+const lsPut=()=>{try{localStorage.setItem(LS,JSON.stringify(Object.fromEntries(V)))}catch{}};
+const clean=o=>o&&VSET.has(o.v)?{v:o.v,note:String(o.note||'').slice(0,500),at:+o.at||0,arm:String(o.arm||'reregistered').slice(0,20)}:null;
+const repHref=r=>`reports/${encodeURIComponent(r.base)}.html`;
+const repLink=(r,t='report')=>r.rep?`<a class="rep" href="${repHref(r)}" target="_blank" rel="noopener">${t} ↗</a>`:'<span class="m">no report</span>';
+const stale=o=>o&&o.arm!==D.arms.key;
+for(const [k,o] of Object.entries(lsGet(LS))){const c=clean(o);if(byBase.has(k)&&c)V.set(k,c)}
+const prefs=lsGet(LS+'-ui');
+const st={view:'grid',page:0,per:40,sel:0,list:[],pos:0,zoom:[2,3,4,5].includes(+prefs.zoom)?+prefs.zoom:3};
+const label=r=>`${r.s} · ${r.m} ${r.e}`;
+const pass=r=>r.sn==='placed';
+const f=(x,d=3)=>x==null?'–':(+x).toFixed(d);
+
+// ---------- sprites (sheets are scale 1; the browser upscales them with nearest neighbour)
+const O=D.ortho,S=D.slices,oRows=Math.ceil(runs.length/O.cols);
+function ortho(r,k,which){
+  const sw=O.w+2*O.pad,sh=O.h+2*O.pad,c=r.i%O.cols,ro=Math.floor(r.i/O.cols);
+  return `<span class="spr" role="img" aria-label="${esc(label(r))}, ${which==='old'?'old':'re-registered'} box" style="width:${O.w*k}px;height:${O.h*k}px;background-image:url(${O[which]});background-size:${O.cols*sw*k}px ${oRows*sh*k}px;background-position:${-(c*sw+O.pad)*k}px ${-(ro*sh+O.pad)*k}px"></span>`;
+}
+function slices(r,k){
+  const sheet=Math.floor(r.i/S.per),j=r.i%S.per,n=Math.min(S.per,runs.length-sheet*S.per),rows=Math.ceil(n/S.cols);
+  const sw=S.w+2*S.pad,sh=S.h+2*S.pad,c=j%S.cols,ro=Math.floor(j/S.cols);
+  return `<span class="spr" role="img" aria-label="all axial slices of ${esc(label(r))}" style="width:${S.w*k}px;height:${S.h*k}px;background-image:url(${S.sheets[sheet]});background-size:${S.cols*sw*k}px ${rows*sh*k}px;background-position:${-(c*sw+S.pad)*k}px ${-(ro*sh+S.pad)*k}px"></span>`;
+}
+
+// ---------- filtering: the list is frozen until a filter changes, so verdicts never reshuffle it
+const rank={empty:0,clipped:1,placed:2};
+function refilter(){
+  const enc=$('#fEnc').value,g=$('#fGate').value,ver=$('#fVer').value,src=$('#fSrc').value,q=$('#fSub').value.trim();
+  const L=runs.filter(r=>{
+    const o=V.get(r.base);
+    return (!enc||r.e===enc)&&(!src||r.src===src)&&(!q||r.s.startsWith(q))
+      &&(!g||(g==='pass'?pass(r):g==='fail'?!pass(r):(r.so!=='placed'&&pass(r))))
+      &&(!ver||(ver==='none'?!o:ver==='good'?o?.v==='good':(o&&o.v!=='good')));
+  });
+  if($('#fSort').value==='sus') L.sort((a,b)=>(rank[a.sn]-rank[b.sn])||((b.en??1)-(a.en??1))||((a.tsnr??0)-(b.tsnr??0))||a.i-b.i);
+  st.list=L;st.page=0;st.sel=0;st.pos=0;render();
+}
+
+// ---------- progress
+function progress(){
+  const n=runs.length,c={good:0,clipped:0,off:0,unsure:0};
+  for(const o of V.values()) c[o.v]++;
+  $('#nrev').textContent=c.good+c.clipped+c.off+c.unsure;
+  $('#ntot').textContent=`of ${n} runs reviewed · ${st.list.length} in this view`;
+  $('#bar').innerHTML=VERD.map(([k])=>`<i style="width:${100*c[k]/n}%;background:var(--${k})"></i>`).join('');
+  $('#legend').innerHTML=VERD.map(([k,l])=>`<span><span class="dot" style="background:var(--${k})"></span>${l} ${c[k]}</span>`).join('');
+}
+
+// ---------- grid view
+const okText=un=>un?`Mark the ${un} unreviewed here Good, next page`:'Next page';
+function tileHTML(r,idx){
+  const o=V.get(r.base);
+  return `<div class="tile${idx===st.sel?' sel':''}" tabindex="${idx===st.sel?0:-1}" data-idx="${idx}"${o?` data-v="${o.v}"`:''}>
+  ${ortho(r,st.zoom,'new')}
+  <div class="cap"><span>${esc(label(r))}</span><span class="m">edge ${f(r.en)}${pass(r)?'':' <span class="fail">fails gate</span>'}</span></div>
+  <div class="cap">${repLink(r)}${stale(o)?'<span class="old">verdict on the earlier box</span>':''}</div>
+  <div class="vb">${VERD.map(([v,l,,key])=>`<button type="button" class="${v}" data-v="${v}" aria-pressed="${o?.v===v}" title="${l} (key ${key})">${l}</button>`).join('')}</div></div>`;
+}
+function renderGrid(){
+  const L=st.list;
+  if(!L.length){$('#main').innerHTML='<p class="empty">No runs match these filters.</p>';return}
+  const np=Math.ceil(L.length/st.per);st.page=Math.min(st.page,np-1);
+  const a=st.page*st.per,pg=L.slice(a,a+st.per),un=pg.filter(r=>!V.has(r.base)).length;
+  $('#main').innerHTML=`<div class="pager"><div class="row" style="gap:8px"><button class="btn" id="pPrev" type="button"${st.page?'':' disabled'}>← Previous</button><span class="info">Page ${st.page+1} of ${np} · runs ${a+1}–${a+pg.length} of ${L.length}</span><button class="btn" id="pNext" type="button"${st.page<np-1?'':' disabled'}>Next →</button></div>
+  <button class="btn pri" id="pOk" type="button">${okText(un)}</button></div>
+  <div class="grid" id="grid" style="--tw:${O.w*st.zoom+14}px">${pg.map((r,j)=>tileHTML(r,a+j)).join('')}</div>`;
+  $('#pPrev').onclick=()=>goPage(-1);$('#pNext').onclick=()=>goPage(1);$('#pOk').onclick=approvePage;
+}
+function goPage(d){const np=Math.ceil(st.list.length/st.per);const p=st.page+d;if(p<0||p>=np)return;st.page=p;st.sel=p*st.per;render();window.scrollTo({top:0})}
+function updateTile(idx){
+  const el=document.querySelector(`.tile[data-idx="${idx}"]`);if(!el)return;
+  const o=V.get(st.list[idx].base);
+  if(o) el.dataset.v=o.v; else delete el.dataset.v;
+  el.querySelectorAll('.vb button').forEach(b=>b.setAttribute('aria-pressed',String(o?.v===b.dataset.v)));
+  const b=$('#pOk');if(b) b.textContent=okText(st.list.slice(st.page*st.per,st.page*st.per+st.per).filter(r=>!V.has(r.base)).length);
+}
+function select(idx,focus=true){
+  const a=st.page*st.per,b=Math.min(a+st.per,st.list.length)-1;
+  if(b<a)return;
+  idx=Math.max(a,Math.min(b,idx));
+  document.querySelectorAll('.tile.sel').forEach(t=>{t.classList.remove('sel');t.tabIndex=-1});
+  const el=document.querySelector(`.tile[data-idx="${idx}"]`);st.sel=idx;
+  if(el){el.classList.add('sel');el.tabIndex=0;if(focus){el.focus({preventScroll:true});el.scrollIntoView({block:'nearest'})}}
+}
+function gridCols(){const g=$('#grid');return g?getComputedStyle(g).gridTemplateColumns.split(' ').length:1}
+function approvePage(){
+  const a=st.page*st.per;
+  for(const r of st.list.slice(a,a+st.per)) if(!V.has(r.base)) setVerdict(r,'good',undefined,false);
+  if(st.page<Math.ceil(st.list.length/st.per)-1){st.page++;st.sel=st.page*st.per}
+  render();window.scrollTo({top:0});
+}
+
+// ---------- one-run view
+function renderOne(){
+  const L=st.list;
+  if(!L.length){$('#main').innerHTML='<p class="empty">No runs match these filters.</p>';return}
+  st.pos=Math.max(0,Math.min(st.pos,L.length-1));
+  const r=L[st.pos],o=V.get(r.base),w=$('#main').clientWidth;
+  const avail=Math.max(200,(w>860?w-370:w)-24);
+  const k=Math.max(2,Math.min(8,Math.floor(avail/O.w))),ks=Math.max(1,Math.min(3,Math.floor(avail/S.w)));
+  const ko=Math.max(2,Math.min(4,Math.floor(300/O.w)));
+  const [nx,ny]=D.box,q=(x,y,t)=>`<span class="q" style="left:${x}px;top:${y}px">${t}</span>`;
+  $('#main').innerHTML=`<div class="one">
+  <div class="well">
+    <div class="lab">${esc(label(r))} · ${esc(D.arms.new)} · temporal mean, maximum projections</div>
+    <div class="ortho">${ortho(r,k,'new')}${q(4,4,'axial')}${q(4,(ny+1)*k+4,'coronal, top of box up')}${q((nx+1)*k+4,(ny+1)*k+4,'sagittal')}${q((nx+1)*k+4,4,'a flat edge against a face means a cut eyeball')}</div>
+    <div class="lab">All ${D.box[2]} axial slices, top of the box first (left to right, then down)</div>
+    ${slices(r,ks)}
+  </div>
+  <div class="side">
+    <div class="card"><div class="nav"><button class="btn" id="oPrev" type="button"${st.pos?'':' disabled'}>← Previous</button><span class="sub">${st.pos+1} of ${L.length}</span><button class="btn" id="oNext" type="button"${st.pos<L.length-1?'':' disabled'}>Next →</button></div></div>
+    <div class="card"><h2>${esc(label(r))}</h2><div class="sub">${esc(r.base)}</div>
+      <div class="big">${VERD.map(([v,l,d,key])=>`<button type="button" class="${v}" data-v="${v}" aria-pressed="${o?.v===v}">${l} <kbd>${key}</kbd><small>${d}</small></button>`).join('')}</div>
+      ${stale(o)?'<p class="old" style="margin:8px 0 0">This verdict was made on the earlier box ('+esc(o.arm)+'); confirm it on this one.</p>':''}
+      <label class="sub" style="display:grid;gap:4px;margin-top:10px">Note, saved when you leave the field<input type="text" id="note" maxlength="500" value="${esc(o?.note||'')}" placeholder="e.g. left eye cut at the top"></label>
+    </div>
+    <div class="card"><table>
+      <tr><td>Placement gate (edge fraction ≤ ${D.gate})</td><td>${pass(r)?'passed':'<span class="fail">failed</span>'}</td></tr>
+      <tr><td>Edge fraction, now</td><td>${f(r.en)} · ${esc(r.sn)}</td></tr>
+      <tr><td>Edge fraction, comparison box</td><td>${f(r.eo)} · ${esc(r.so)}</td></tr>
+      <tr><td>Left/right balance</td><td>${f(r.bal,2)}</td></tr>
+      <tr><td>Eyeball tSNR</td><td>${f(r.tsnr,1)}</td></tr>
+      <tr><td>Bright blobs</td><td>${r.blobs??'–'}</td></tr>
+      <tr><td>Released as</td><td>${esc(SRC[r.src]||r.src)}</td></tr>
+      <tr><td>Salvage r against C̄</td><td>${f(r.r,2)}</td></tr>
+    </table></div>
+    <div class="well"><div class="lab">Same run, ${esc(D.arms.old)}</div>${ortho(r,ko,'old')}</div>
+    <div class="path">Report source on the server: ${esc(D.reports)}/report_${esc(r.base)}.html</div>
+  </div>
+  <section class="repwrap"><div class="nav"><h3>deepMReye's own report for this run (${esc(D.version)})</h3>${repLink(r,'Open in a new tab')}</div>
+  ${r.rep?`<iframe src="${repHref(r)}" loading="lazy" title="deepMReye report ${esc(r.base)}"></iframe>`:'<p class="sub">deepMReye wrote no report for this run.</p>'}</section>
+  </div>`;
+  $('#oPrev').onclick=()=>step(-1);$('#oNext').onclick=()=>step(1);
+  const n=$('#note');n.onchange=()=>setVerdict(r,V.get(r.base)?.v||'unsure',n.value.trim().slice(0,500));
+  for(const d of [1,-1]){const x=L[st.pos+d];if(x){const im=new Image();im.src=S.sheets[Math.floor(x.i/S.per)]}}
+}
+function step(d){const p=Math.max(0,Math.min(st.list.length-1,st.pos+d));if(p!==st.pos){st.pos=p;renderOne()}}
+function verdictOne(v){const r=st.list[st.pos];if(!r)return;setVerdict(r,v);if(st.pos<st.list.length-1)step(1);else renderOne()}
+function openOne(idx){st.pos=idx;st.view='one';render();window.scrollTo({top:0})}
+
+function render(){
+  $('#vGrid').setAttribute('aria-pressed',String(st.view==='grid'));$('#vOne').setAttribute('aria-pressed',String(st.view==='one'));
+  $('#keys').innerHTML=st.view==='grid'
+    ?'<kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> move · <kbd>1</kbd> good · <kbd>2</kbd> clipped · <kbd>3</kbd> off target · <kbd>4</kbd> unsure · <kbd>0</kbd> clear · <kbd>Enter</kbd> or double-click: open large · <kbd>A</kbd> mark the rest of the page good and go on · <kbd>[</kbd> <kbd>]</kbd> page'
+    :'<kbd>←</kbd> <kbd>→</kbd> previous / next · <kbd>Space</kbd> or <kbd>1</kbd> good, next · <kbd>2</kbd> clipped · <kbd>3</kbd> off target · <kbd>4</kbd> unsure (each moves on) · <kbd>0</kbd> clear · <kbd>N</kbd> note · <kbd>Esc</kbd> back to the grid';
+  progress();
+  if(st.view==='grid'){renderGrid();select(st.sel,false)}else renderOne();
+}
+
+// ---------- verdict store: the artifact's db when available; this browser always
+let db=null,dbOk=false,readOnly=false,failed=0;const chains=new Map();
+function chip(t,cls=''){const c=$('#store');c.textContent=t;c.className='chip '+cls}
+function setVerdict(r,v,note,redraw=true){
+  const prev=V.get(r.base);
+  if(v===null) V.delete(r.base); else V.set(r.base,{v,note:note!==undefined?note:(prev?.note||''),at:Date.now(),arm:D.arms.key});
+  lsPut();push(r.base);
+  if(redraw){progress();if(st.view==='grid')updateTile(st.list.indexOf(r));else renderOne()}
+}
+function push(base){
+  if(!db||readOnly)return;
+  const run=()=>{const o=V.get(base),ref=db.collection('verdicts').doc(base);
+    return (o?ref.set({v:o.v,note:o.note,at:o.at,arm:o.arm}):ref.delete()).catch(e=>{
+      if(e?.code==='invalid_argument'){readOnly=true;chip('View only here: verdicts stay in this browser','warn')}
+      else{failed++;chip(`${failed} verdict${failed>1?'s':''} not saved to the artifact (kept in this browser)`,'err')}});};
+  const p=(chains.get(base)||Promise.resolve()).then(run);chains.set(base,p);
+}
+async function connect(){
+  const timer=setTimeout(()=>{if(!dbOk)chip('Verdict store not reachable yet: saving in this browser','warn')},10000);
+  try{db=await window.claude?.use?.('db')}catch{db=null}
+  if(!db){clearTimeout(timer);chip('Saving in this browser only: Copy TSV to keep verdicts','warn');return}
+  let first=true;
+  db.collection('verdicts').onSnapshot(snap=>{
+    if(first&&snap.metadata.fromCache)return;
+    clearTimeout(timer);dbOk=true;
+    const remote=new Map();
+    for(const d of snap.docs){const c=clean(d.data());if(byBase.has(d.id)&&c)remote.set(d.id,c)}
+    if(first){first=false; // a verdict made in this browser while disconnected wins if it is newer
+      for(const [k,o] of V) if(!remote.has(k)||remote.get(k).at<o.at){remote.set(k,o);setTimeout(()=>push(k))}
+    }
+    const changed=remote.size!==V.size||[...remote].some(([k,o])=>{const p=V.get(k);return !p||p.v!==o.v||p.note!==o.note||p.arm!==o.arm});
+    V.clear();for(const [k,o] of remote)V.set(k,o);lsPut();
+    if(!failed&&!readOnly)chip(`Saved to the artifact · ${V.size} verdicts`);
+    if(changed){progress();if(st.view==='grid'){const s=st.sel;renderGrid();select(s,false)}else renderOne()}
+  },()=>{clearTimeout(timer);chip('Verdict store unavailable: saving in this browser','warn')});
+}
+
+// ---------- export
+function table(sep){
+  const head=['base','subject','movie','encoding','verdict','note','reviewed_at','box_arm','edge_frac_new','state_new','release'];
+  const q=x=>{x=String(x??'');return sep===','?(/[",\n]/.test(x)?`"${x.replace(/"/g,'""')}"`:x):x.replace(/[\t\n]/g,' ')};
+  const lines=[head.join(sep)];
+  for(const r of runs){const o=V.get(r.base);if(o) lines.push([r.base,r.s,r.m,r.e,o.v,o.note,o.at?new Date(o.at).toISOString():'',o.arm,r.en,r.sn,r.src].map(q).join(sep))}
+  return lines.join('\n')+'\n';
+}
+const flash=(b,t,back)=>{b.textContent=t;setTimeout(()=>b.textContent=back,1800)};
+$('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(table('\t'));flash($('#copy'),`Copied ${V.size} rows`,'Copy TSV')}catch{flash($('#copy'),'Copy refused','Copy TSV')}};
+(async()=>{let dl=null;try{dl=await window.claude?.use?.('downloads')}catch{}
+  if(!dl)return;const b=$('#dl');b.hidden=false;
+  b.onclick=async()=>{try{await dl.save({filename:`box_review_verdicts_${new Date().toLocaleDateString('sv')}.csv`,data:table(',')})}catch(e){if(e?.code!=='declined')flash(b,'Download unavailable','Download CSV')}};
+})();
+
+// ---------- events
+$('#main').addEventListener('click',e=>{
+  const b=e.target.closest('button[data-v]');
+  if(b&&st.view==='one'){verdictOne(b.dataset.v);return}
+  const t=e.target.closest('.tile');if(!t)return;
+  const idx=+t.dataset.idx;select(idx);
+  if(b){const r=st.list[idx];setVerdict(r,V.get(r.base)?.v===b.dataset.v?null:b.dataset.v)}
+});
+$('#main').addEventListener('dblclick',e=>{const t=e.target.closest('.tile');if(t&&!e.target.closest('button'))openOne(+t.dataset.idx)});
+$('#vGrid').onclick=()=>{if(st.view==='grid')return;st.view='grid';st.page=Math.floor(st.pos/st.per);st.sel=st.pos;render()};
+$('#vOne').onclick=()=>{if(st.view==='one')return;st.view='one';st.pos=st.sel;render()};
+for(const id of ['#fEnc','#fGate','#fVer','#fSrc','#fSort'])$(id).onchange=refilter;
+$('#fSub').oninput=refilter;
+$('#fZoom').value=String(st.zoom);
+$('#fZoom').onchange=()=>{st.zoom=+$('#fZoom').value;try{localStorage.setItem(LS+'-ui',JSON.stringify({zoom:st.zoom}))}catch{}render()};
+document.addEventListener('keydown',e=>{
+  if(e.target.closest('input,select,textarea')){if(e.key==='Escape'||e.key==='Enter')e.target.blur();return}
+  if(e.metaKey||e.ctrlKey||e.altKey)return;
+  const key=e.key,num={'1':'good','2':'clipped','3':'off','4':'unsure'}[key];
+  if(st.view==='grid'){
+    const r=st.list[st.sel];
+    if(key==='ArrowRight')select(st.sel+1);else if(key==='ArrowLeft')select(st.sel-1);
+    else if(key==='ArrowDown')select(st.sel+gridCols());else if(key==='ArrowUp')select(st.sel-gridCols());
+    else if(num&&r){setVerdict(r,num);select(st.sel+1)}
+    else if((key==='0'||key==='Backspace')&&r)setVerdict(r,null);
+    else if(key==='Enter'&&r&&!e.target.closest('button'))openOne(st.sel);
+    else if(key==='a'||key==='A')approvePage();
+    else if(key===']')goPage(1);else if(key==='[')goPage(-1);
+    else return;
+  }else{
+    if(key==='ArrowRight')step(1);else if(key==='ArrowLeft')step(-1);
+    else if(key===' ')verdictOne('good');else if(num)verdictOne(num);
+    else if((key==='0'||key==='Backspace')&&st.list[st.pos])setVerdict(st.list[st.pos],null);
+    else if(key==='n'||key==='N')$('#note')?.focus();
+    else if(key==='Escape')$('#vGrid').click();
+    else return;
+  }
+  e.preventDefault();
+});
+let lastW=0;const ro=new ResizeObserver(()=>{const w=$('#main').clientWidth;if(st.view==='one'&&Math.abs(w-lastW)>8)renderOne();lastW=w});ro.observe($('#main'));
+$('#sub').textContent=`${runs.length} eyeball boxes, one per run · ${D.arms.new} · compared with ${D.arms.old} · built ${D.built}`;
+refilter();
+connect();
+}
+</script>
+</body>
+</html>
