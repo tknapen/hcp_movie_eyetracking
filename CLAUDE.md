@@ -68,17 +68,30 @@ units/coordinate contract** (`src/hcpet/geometry.py` + `src/hcpet/gaze.py`).
 - HCP screen geometry runs on a **working assumption**: 16° tall ⇒ 48 px/deg,
   linear angular model, square pixels (`configs/geometry/hcp.yaml`). Provisional
   pending real projector distance/size — see `docs/decisions_to_review.md` ★1.
-- **Phase encoding splits deepMReye performance**: AP runs (MOVIE1/4) reach the
-  paper benchmark (held-out r≈0.82); PA runs (MOVIE2/3) have half the eyeball tSNR
-  and recover poorly — status and the open corrected-retrain experiment in
-  `docs/stageB_production.md`. Always report AP and PA separately.
+- **Eyeball-box registration, not phase encoding, decides deepMReye recovery**: the
+  old AP/PA gap (PA held-out r≈0.10) was the default `Similarity` registration clipping
+  PA orbits. Extract with `transforms=['Affine','Affine','SyNAggro']` (PA well-placed
+  30%→94%, PA held-out r 0.10→0.70, AP ≈0.82 unchanged); one pooled model serves both.
+  Gate on placement (`edge_frac ≤ 0.05`), not `euc`. See `docs/stageB_production.md`
+  §5c–5d. Still report AP and PA separately.
 
 ### deepMReye env
 
-deepMReye is isolated in the pixi `deepmreye` environment (TF2/CUDA, Python 3.10),
-never co-imported with the analysis stack. Run it across a BIDS file boundary:
+deepMReye is isolated in the pixi `deepmreye` environment, never co-imported with the
+analysis stack. Run it across a BIDS file boundary:
 `pixi run -e deepmreye python -m hcpet.deepmreye ...`. Tune the CUDA pins in
 `[tool.pixi.feature.deepmreye]` / `[tool.pixi.system-requirements]` to the GPU node.
+
+- `deepmreye` = **deepMReye 0.5.0** (since 2026-12-04): Python 3.11, TF 2.21, Keras 3,
+  antspyx 0.6.1. Keras 3 breaks 0.3-era scripts: generators yield `((X, y),)` (not
+  `[[X, y], []]`) and `load_weights` has no `by_name` — port before reusing
+  `stageB_production_mm.py` & co. Registration is hard-wired to Affine/Affine/SyNAggro.
+- `deepmreye03` = legacy 0.3 (TF 2.15, Keras 2, Python 3.10): every model and every
+  `stageB_all_syn` box up to 2026-12 was made there; use it only to reproduce those.
+- Box extraction under 0.5.0 peaks at ~56 GB RAM per worker: `--jobs` ≤ RAM/60 GB.
+- DeepMReye **2.0** (Oct 2026, `deepmreye-unsupervised` branch, not on PyPI) is a
+  different method (unsupervised CCA basis + linear readout, no GPU, no HTML report);
+  not adopted — a separate decision.
 
 ### EyeLink tooling
 

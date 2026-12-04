@@ -301,15 +301,18 @@ never as a per-subject fill-in.
 - **Registration QC** (`dash_registration.py`): worst-first eyeball-box review;
   now stale (predates the full-725 run) — regenerate if needed.
 
-## 7 · Open items
+## 7 · Open items (updated 2026-12-03)
 
-1. ~~PA corrected-on-corrected retrain~~ — **done 2026-08-21, topup ruled out (§5b)**.
-   Now: validate the `euc ≤ 1.70` PA gate on independent runs, then the seed-ensemble
-   experiment, then AP/PA harmonization.
-2. **BEP020 export unwired**: `to_bids_physio` (`src/hcpet/gaze.py`) has zero
-   callers; the released deliverable so far is parquet-only. Blocks Stage D.
-3. **62 untrusted salvage runs**: release flagged or `missing`.
-4. **Flicker ★2** (`decisions_to_review.md`): still the main training-pool limiter
+Closed since August: AP/PA harmonization (§5d, one pooled model), the BEP020 export
+(§5d, `data/derivatives/hcpet-gaze`), the 62 untrusted salvage runs (`euc` retired as a
+gate, ★★14), and the `euc ≤ 1.70` PA gate / seed-ensemble ideas (moot once placement was
+fixed). Status overview: `just dashboards` → `results/dashboard/status/index.html`.
+
+1. **Stage D / `hcpet.access`** — phase 2 of `docs/data_access_plan.md`, over the derivative.
+2. **Flicker ★2** (`decisions_to_review.md`): still the main training-pool limiter
    (58 subjects); a threshold change regrows labels → retrain → rescore.
-5. `209228` topup NaN unexplained; `stageB_mm` has no saved weights (retrain to
-   re-apply); `dash_registration` stale.
+3. **Graded Tier-1 confidence**: plumb the per-TR valid fraction through from Stage A.
+4. **Salvage validation is not fully subject-blind**: 130518 and 145834 contribute
+   training runs.
+5. `209228` topup NaN unexplained; `stageB_mm` has no saved weights;
+   `dash_registration` and `dash_topup` are superseded July artefacts.
