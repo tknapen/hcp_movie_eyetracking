@@ -180,3 +180,201 @@ def pack_atlas(
         r, c = divmod(i, cols)
         out[r * sh + pad : r * sh + pad + h, c * sw + pad : c * sw + pad + w] = t
     return out
+
+
+# --- group-median gaze reference (docs/stageB_groupmedian.md) ---------------------
+
+
+def plot_median_path(
+    median: np.ndarray,
+    mad: np.ndarray,
+    n_contrib: np.ndarray,
+    cbar: np.ndarray,
+    *,
+    axes: tuple[plt.Axes, plt.Axes] | np.ndarray | None = None,
+    title: str = "",
+) -> tuple[plt.Axes, plt.Axes]:
+    """Group-median gaze path (x on top, y below) with its MAD band, C̄ and support.
+
+    Parameters
+    ----------
+    median, mad : array (n_TR, 2)
+        Centred median path and per-axis MAD (dva).
+    n_contrib : array (n_TR,)
+        Subjects contributing at each TR (drawn on a twin axis of the y panel).
+    cbar : array (n_TR, 2)
+        Offline normative path, centred here on its own median for comparison.
+    axes : pair of Axes, optional
+        Two stacked axes; created if ``None``.
+    title : str
+        Panel title.
+
+    Returns
+    -------
+    (Axes, Axes)
+    """
+    if axes is None:
+        _, axes = plt.subplots(2, 1, figsize=(11, 5), sharex=True, constrained_layout=True)
+    ax_x, ax_y = axes[0], axes[1]
+    t = np.arange(median.shape[0])
+    cb = cbar - np.nanmedian(cbar, axis=0)
+    for ax, a, name in ((ax_x, 0, "x"), (ax_y, 1, "y")):
+        ax.fill_between(
+            t, median[:, a] - mad[:, a], median[:, a] + mad[:, a], color="C0", alpha=0.2, lw=0
+        )
+        ax.plot(t, median[:, a], color="C0", lw=0.8, label="HCP group median")
+        ax.plot(t, cb[:, a], color="C1", lw=0.8, alpha=0.8, label="offline C̄")
+        ax.set_ylabel(f"Gaze {name} (dva)")
+    twin = ax_y.twinx()
+    twin.plot(t, n_contrib, color="0.5", lw=0.6)
+    twin.set_ylabel("Subjects (n)", color="0.5")
+    ax_x.set_title(title)
+    ax_x.legend(loc="upper right", frameon=False)
+    ax_y.set_xlabel("TR (s)")
+    return ax_x, ax_y
+
+
+def plot_removal_breakdown(
+    per_movie: dict[str, dict[str, float]], *, ax: plt.Axes | None = None
+) -> plt.Axes:
+    """Stacked bars: mean fraction of TR samples removed per reason, one bar per movie.
+
+    ``per_movie[movie][reason]`` is a fraction in [0, 1]; reasons overlap, so the stack
+    can exceed the removed total and is a breakdown, not a sum.
+    """
+    if ax is None:
+        _, ax = plt.subplots(figsize=(7, 3.5), constrained_layout=True)
+    movies = list(per_movie)
+    reasons = list(next(iter(per_movie.values()))) if movies else []
+    bottom = np.zeros(len(movies))
+    for i, r in enumerate(reasons):
+        v = np.array([per_movie[m][r] for m in movies])
+        ax.bar(movies, v, bottom=bottom, color=f"C{i}", label=r.removesuffix("_fraction"))
+        bottom += v
+    ax.set_ylabel("Fraction of samples")
+    ax.legend(loc="upper right", frameon=False, fontsize="small")
+    return ax
+
+
+def plot_run_validity(
+    frac_good: np.ndarray,
+    frac_other: np.ndarray,
+    *,
+    threshold: float | None = None,
+    ax: plt.Axes | None = None,
+) -> plt.Axes:
+    """Histogram of each run's fraction of valid TRs: GOOD-tier runs vs every other run.
+
+    ``threshold`` (the contributor floor) is drawn as a dashed line.
+    """
+    if ax is None:
+        _, ax = plt.subplots(figsize=(6, 3.5), constrained_layout=True)
+    bins = np.linspace(0.0, 1.0, 21).tolist()  # matplotlib's stubs want a Sequence
+    ax.hist(frac_other, bins=bins, color="0.6", alpha=0.7, label=f"other (n = {len(frac_other)})")
+    ax.hist(frac_good, bins=bins, color="C0", alpha=0.7, label=f"GOOD (n = {len(frac_good)})")
+    if threshold is not None:
+        ax.axvline(threshold, color="C3", lw=1, ls="--")
+    ax.set_xlabel("Valid TRs after the conservative clean (fraction)")
+    ax.set_ylabel("Runs (n)")
+    ax.legend(loc="upper left", frameon=False)
+    return ax
+
+
+def plot_loo_scores(
+    scores: dict[str, float],
+    *,
+    threshold: float,
+    ax: plt.Axes | None = None,
+    title: str = "",
+) -> plt.Axes:
+    """Each contributor run's r with the median of all other contributors, sorted.
+
+    Runs below ``threshold`` are drawn in red and labelled with their key, so an
+    outlier that drags the median is easy to find.
+    """
+    if ax is None:
+        _, ax = plt.subplots(figsize=(8, 3.5), constrained_layout=True)
+    items = sorted((v, k) for k, v in scores.items() if np.isfinite(v))
+    vals = np.array([v for v, _ in items], dtype=np.float64)
+    x = np.arange(vals.size)
+    low = vals < threshold
+    ax.scatter(x[~low], vals[~low], s=10, color="C0")
+    ax.scatter(x[low], vals[low], s=14, color="C3")
+    for i in np.flatnonzero(low):
+        ax.annotate(
+            items[i][1], (x[i], vals[i]), fontsize=6, xytext=(2, 2), textcoords="offset points"
+        )
+    ax.axhline(threshold, color="C3", lw=0.8, ls="--")
+    ax.set_xlabel("Contributor runs, sorted")
+    ax.set_ylabel("r with leave-one-out median")
+    ax.set_title(title)
+    return ax
+
+
+def plot_sweep_param(
+    values: list,
+    per_movie: dict[str, np.ndarray],
+    *,
+    baseline: object,
+    ylabel: str,
+    title: str = "",
+    ax: plt.Axes | None = None,
+) -> plt.Axes:
+    """One sweep metric against the values of one parameter, a line per movie.
+
+    ``values`` are drawn as evenly spaced categories (they may be strings); the
+    ``baseline`` value (configs/qa.yaml) is marked with a dashed vertical line.
+    """
+    if ax is None:
+        _, ax = plt.subplots(figsize=(4, 3), constrained_layout=True)
+    x = np.arange(len(values))
+    for i, (movie, v) in enumerate(per_movie.items()):
+        ax.plot(x, np.asarray(v, dtype=np.float64), marker="o", ms=3, color=f"C{i}", label=movie)
+    if baseline in values:
+        ax.axvline(values.index(baseline), color="0.5", lw=0.8, ls="--")
+    ax.set_xticks(x, [str(v) for v in values])
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+    ax.legend(loc="best", frameon=False, fontsize="x-small")
+    return ax
+
+
+def plot_flicker_timeline(
+    mean_flicker: np.ndarray,
+    sem_flicker: np.ndarray,
+    *,
+    title: str = "",
+    ax: plt.Axes | None = None,
+) -> plt.Axes:
+    """Across-run mean fraction of flicker-flagged samples at every TR (± SEM band)."""
+    if ax is None:
+        _, ax = plt.subplots(figsize=(11, 2.5), constrained_layout=True)
+    t = np.arange(mean_flicker.size)
+    ax.fill_between(
+        t, mean_flicker - sem_flicker, mean_flicker + sem_flicker, color="C4", alpha=0.25, lw=0
+    )
+    ax.plot(t, mean_flicker, color="C4", lw=0.8)
+    ax.set_xlabel("TR (s)")
+    ax.set_ylabel("Flicker fraction")
+    ax.set_title(title)
+    return ax
+
+
+def plot_deviation_by_flicker(
+    bin_centres: np.ndarray,
+    per_movie: dict[str, np.ndarray],
+    *,
+    ax: plt.Axes | None = None,
+) -> plt.Axes:
+    """Median distance of a run's TR from the others' median, by the TR's flicker fraction.
+
+    A rising line means flicker at a timepoint predicts a worse gaze estimate there.
+    """
+    if ax is None:
+        _, ax = plt.subplots(figsize=(5, 3.5), constrained_layout=True)
+    for i, (movie, v) in enumerate(per_movie.items()):
+        ax.plot(bin_centres, v, marker="o", ms=3, color=f"C{i}", label=movie)
+    ax.set_xlabel("Flicker fraction of the TR")
+    ax.set_ylabel("|run - others' median| (dva)")
+    ax.legend(loc="upper left", frameon=False, fontsize="small")
+    return ax
