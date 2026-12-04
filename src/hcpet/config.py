@@ -6,9 +6,10 @@ crosses a process boundary, so it is validated with pydantic (lab-style/04-error
 """
 
 from pathlib import Path
+from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from hcpet.errors import ConfigError
@@ -133,3 +134,90 @@ def load_qa_config(path: Path | None = None) -> QaThresholds:
         corr_good_min=corr.get("good_min", 0.50),
         corr_borderline_min=corr.get("borderline_min", 0.30),
     )
+
+
+class ConservativeParams(BaseModel):
+    """Conservative cleaner + group-median parameters (``configs/qa.yaml`` ``conservative:``).
+
+    The PI's group-median spec and decisions (2026-12-04; docs/stageB_groupmedian.md):
+    remove missing / on-or-beyond-edge / too-fast / blink samples, dilate the union by a
+    dead zone of at least 150 ms on both sides, never interpolate, and keep a TR only if
+    MORE than ``min_valid_fraction`` of its *nominal* samples survive. Flicker is a
+    per-timepoint diagnostic unless ``flicker_mode`` opts into a mask. Every field can be
+    varied (``conservative_variant``, ``scripts/sweep_conservative.py``); the bounds below
+    are the PI's floors, so no variant can leave them.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    dmz_ms: float = Field(150.0, ge=150.0)
+    max_speed_deg_s: float = Field(1000.0, gt=0.0)
+    speed_window_ms: float = Field(11.0, gt=0.0)
+    min_valid_fraction: float = Field(0.5, ge=0.5, lt=1.0)
+    min_contrib: int = Field(10, ge=1)
+    contrib_min_tr_frac: float = Field(0.25, ge=0.0, le=1.0)
+    test_min_content_frac: float = Field(0.5, ge=0.0, le=1.0)
+    min_scored_trs: int = Field(100, ge=2)
+    edge_inclusive: bool = True
+    flicker_mode: Literal["diagnostic", "tr", "sample"] = "diagnostic"
+    flicker_tr_max_fraction: float = Field(0.5, ge=0.0, le=1.0)
+    centring: Literal["median", "detrend"] = "median"
+    clock_tol_ms: float = Field(5.0, gt=0.0)
+    truth_pool: Literal["good", "usable"] = "good"
+
+
+def conservative_variant(base: ConservativeParams, **changes: Any) -> ConservativeParams:
+    """``base`` with ``changes`` applied, validated like a fresh config (unknown keys raise).
+
+    Raises
+    ------
+    ValueError
+        (pydantic ``ValidationError``) if a key is unknown or a value leaves its bounds.
+    """
+    return ConservativeParams(**(base.model_dump() | changes))
+
+
+def parse_overrides(items: list[str]) -> dict[str, Any]:
+    """``["dmz_ms=200", "truth_pool=usable"]`` -> ``{"dmz_ms": 200, "truth_pool": "usable"}``.
+
+    Values are read as YAML scalars (numbers, booleans, strings).
+
+    Raises
+    ------
+    ValueError
+        If an item is not of the form ``key=value``.
+    """
+    out: dict[str, Any] = {}
+    for item in items:
+        key, sep, value = item.partition("=")
+        if not sep or not key.strip():
+            raise ValueError(f"override {item!r} is not key=value")
+        out[key.strip()] = yaml.safe_load(value)
+    return out
+
+
+def load_conservative_config(path: Path | None = None) -> ConservativeParams:
+    """Load the ``conservative:`` block of ``configs/qa.yaml`` (every key is required).
+
+    Raises
+    ------
+    ConfigError
+        If the file or the block is missing, or a key is unknown / of the wrong type.
+    """
+    yaml_path = path or DEFAULT_QA_YAML
+    if not yaml_path.is_file():
+        raise ConfigError(f"qa config not found: {yaml_path}")
+    try:
+        raw = yaml.safe_load(yaml_path.read_text())
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"could not parse {yaml_path}: {exc}") from exc
+    block = (raw or {}).get("conservative")
+    if block is None:
+        raise ConfigError(f"no `conservative:` block in {yaml_path}")
+    missing = set(ConservativeParams.model_fields) - set(block)
+    if missing:
+        raise ConfigError(f"`conservative:` in {yaml_path} lacks keys: {sorted(missing)}")
+    try:
+        return ConservativeParams(**block)
+    except ValidationError as exc:
+        raise ConfigError(f"invalid `conservative:` block in {yaml_path}: {exc}") from exc

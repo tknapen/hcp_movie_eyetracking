@@ -38,3 +38,24 @@ flicker:
 
 # deepMReye training pool floor; below this, descope to pretrained-only B.
 min_training_subjects: 15
+
+# Conservative cleaner for group-median deepMReye training (PI spec + decisions,
+# 2026-12-04; docs/stageB_groupmedian.md). Loaded by hcpet.config.load_conservative_config:
+# every key is required, so this block and the code cannot drift apart silently. Every key
+# can be varied (scripts/sweep_conservative.py, configs/gm_sweep.yaml); the code enforces
+# the PI's floors (dmz_ms >= 150, min_valid_fraction >= 0.5).
+conservative:
+  dmz_ms: 150.0                 # dead zone around every removed sample, both sides (PI: >= 150)
+  max_speed_deg_s: 1000.0       # 2-D speed ceiling (Savitzky-Golay derivative)
+  speed_window_ms: 11.0         # SG window: 11 samples at 1 kHz, 5 at 500 Hz
+  min_valid_fraction: 0.5       # TR kept iff MORE than 50% of its NOMINAL samples survive
+  min_contrib: 10               # group median needs >= 10 subjects at a TR
+  contrib_min_tr_frac: 0.25     # a run contributes to the median iff >= 25% TRs valid
+  test_min_content_frac: 0.5    # a run is testable iff >= 50% content TRs valid
+  min_scored_trs: 100           # a run is scored iff >= 100 TRs finite in both series
+  edge_inclusive: true          # x <= 0 or x >= W-1 (likewise y) counts as "on the edge"
+  flicker_mode: diagnostic      # diagnostic (per-TR fraction only) | tr | sample
+  flicker_tr_max_fraction: 0.5  # flicker_mode tr: drop a TR with more flicker than this
+  centring: median              # per-run centring: median | detrend (linear, then median)
+  clock_tol_ms: 5.0             # |median TRIALID spacing - 1000 ms| must be <= this
+  truth_pool: good              # ground truth = GOOD-tier runs (PI, 2026-12-04) | usable
