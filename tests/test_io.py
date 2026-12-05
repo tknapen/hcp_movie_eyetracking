@@ -54,3 +54,65 @@ def test_read_asc_lost_samples_are_nan_with_pupil_zero(synthetic_hcp_asc):
     assert s.filter(s["time_ms"] == 1100)["tr"].item() == "1"
     blinks = rec.events.filter(rec.events["name"] == "blink_eyelink")
     assert blinks.select("onset", "offset").rows() == [(2500, 2599)]
+
+
+def _htarget_asc(tmp_path):
+    """A 500 Hz remote-mode (HTARGET) file in the layout of the 68 HCP runs that use it."""
+    lines = [
+        "** CONVERTED using edf2asc -c",
+        "** DATE: Wed Jun 12 10:00:00 2013",
+        "** TYPE: EDF_FILE BINARY EVENT SAMPLE TAGGED",
+        "** VERSION: EYELINK II 1",
+        "** SOURCE: EYELINK CL",
+        "** EYELINK II CL v4.594 Jul  6 2012",
+        "**",
+        "MSG\t1000 DISPLAY_COORDS 0 0 1024 768",
+        "MSG\t1000 RECCFG CR 500 2 1 L",
+        "MSG\t1000 ELCLCFG TOWER",
+        "MSG\t1000 GAZE_COORDS 0.00 0.00 1023.00 767.00",
+        "START\t1000 \tLEFT\tSAMPLES\tEVENTS",
+        "PRESCALER\t1",
+        "VPRESCALER\t1",
+        "PUPIL\tAREA",
+        "EVENTS\tGAZE\tLEFT\tRATE\t 500.00\tTRACKING\tCR\tFILTER\t2",
+        "SAMPLES\tGAZE\tLEFT\tHTARGET\tRATE\t 500.00\tTRACKING\tCR\tFILTER\t2",
+    ]
+    for t in range(1000, 1400, 2):
+        if t == 1100:
+            lines.append(f"MSG\t{t} TRIALID 1")
+        if t == 1200:
+            lines.append("SBLINK L 1200")
+        if 1200 <= t < 1250:
+            lines.append(f"{t}\t   .\t   .\t    0.0\t... \t   .\t   .\t   . .............")
+        else:
+            lines.append(
+                f"{t}\t  577.2\t  250.2\t 1228.0\t... \t  136.0\t  483.0\t  180.6 ..N..TBL.TB.R"
+            )
+        if t == 1248:
+            lines.append("EBLINK L 1200\t1248\t50")
+    lines.append("END\t1400 \tSAMPLES\tEVENTS\tRES\t 38.0\t 38.0")
+    p = tmp_path / "ht_7T_MOV1_eyetrack.asc"
+    p.write_text("\n".join(lines) + "\n")
+    return p
+
+
+def test_detect_htarget(tmp_path):
+    h = detect_asc_header(_htarget_asc(tmp_path))
+    assert h.htarget is True
+    assert h.sampling_rate_hz == 500.0
+    assert h.eyes == ("left",)
+
+
+def test_read_asc_htarget_drops_head_target_columns(tmp_path):
+    """The HTARGET columns must not leak into gaze/pupil; markers and blinks survive."""
+    rec = read_asc(_htarget_asc(tmp_path), trialid=True)
+    s = rec.samples
+    assert s.height == 200
+    ok = s.filter(s["time_ms"] == 1000)
+    assert (ok["x_px"].item(), ok["y_px"].item(), ok["pupil"].item()) == (577.2, 250.2, 1228.0)
+    lost = s.filter(s["time_ms"].is_between(1200, 1248))
+    assert lost.height == 25
+    assert np.isnan(lost["x_px"].cast(float).fill_null(np.nan).to_numpy()).all()
+    assert s.filter(s["time_ms"] == 1100)["tr"].item() == "1"
+    blinks = rec.events.filter(rec.events["name"] == "blink_eyelink")
+    assert blinks.select("onset", "offset").rows() == [(1200, 1248)]

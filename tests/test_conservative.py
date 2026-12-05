@@ -27,6 +27,7 @@ from hcpet.conservative import (
     speed_sg,
     to_tr_grid_strict,
     tr_count,
+    tr_grid,
     tr_windows,
 )
 from hcpet.eyelink import hcp_geometry
@@ -247,6 +248,44 @@ def test_tr_windows_cap_each_tr_at_one_second():
     assert w.tolist() == [[100, 1100], [1100, 2100], [3100, 4100]]
 
 
+def test_tr_grid_uses_the_markers_when_all_are_present():
+    on = 5000.0 + 1000.0 * np.arange(4) + np.array([0.0, 17.0, -16.0, 0.0])
+    g = tr_grid(np.arange(1, 5), on, n_tr=4)
+    assert g.mode == "markers"
+    assert g.onset_ms.tolist() == on.tolist()
+
+
+def test_tr_grid_fits_from_a_single_marker():
+    g = tr_grid(np.array([1]), np.array([5000.0]), n_tr=3, tr_clock_ms=1000.5)
+    assert g.mode == "fitted"
+    assert g.n_markers == 1
+    assert g.onset_ms.tolist() == [5000.0, 6000.5, 7001.0]
+    assert g.resid_max_ms == 0.0
+
+
+def test_tr_grid_intercept_is_the_median_over_the_markers_present():
+    # markers 1, 2, 4 of 5; marker 2 is a frame late (+17 ms)
+    g = tr_grid(np.array([1, 2, 4]), np.array([0.0, 1017.0, 3000.0]), n_tr=5, tr_clock_ms=1000.0)
+    assert g.mode == "fitted"
+    assert g.onset_ms.tolist() == [0.0, 1000.0, 2000.0, 3000.0, 4000.0]
+    assert g.resid_max_ms == 17.0
+
+
+def test_tr_grid_rejects_markers_that_do_not_fit_and_can_be_switched_off():
+    # marker 3 arrives 2 s late (a paused recording): no single grid fits
+    bad = tr_grid(np.array([1, 2, 3]), np.array([0.0, 1000.0, 4000.0]), n_tr=5, tr_clock_ms=1000.0)
+    assert bad.mode == "none"
+    assert bad.resid_max_ms == 2000.0
+    assert np.isnan(bad.onset_ms[3:]).all()
+    off = tr_grid(np.array([1]), np.array([0.0]), n_tr=3, fit=False)
+    assert off.mode == "none"
+    assert off.onset_ms[0] == 0.0
+    assert np.isnan(off.onset_ms[1:]).all()
+    none = tr_grid(np.array([7]), np.array([0.0]), n_tr=3)
+    assert none.mode == "none"
+    assert none.n_markers == 0
+
+
 @pytest.mark.parametrize(("n_valid", "kept"), [(499, False), (500, False), (501, True)])
 def test_to_tr_grid_strict_needs_more_than_50_percent(n_valid, kept):
     """PI, 2026-12-04: only TRs with OVER 50% signal enter; exactly half is not enough."""
@@ -394,6 +433,19 @@ def test_classify_truth_usable_pool_ignores_the_tier():
     out = classify_truth(_qa_table(), set(), params=ConservativeParams(truth_pool="usable"))
     assert out["truth"].to_list() == [True, True, False, False, True]
     assert out["contributor"].to_list() == [True, True, False, False, False]
+
+
+def test_classify_truth_adds_recovered_good_runs_unless_switched_off():
+    good, rec = {"a_MOVIE1"}, {"e_MOVIE1"}
+    on = classify_truth(_qa_table(), good, params=ConservativeParams(), recovered_good=rec)
+    assert on["recovered"].to_list() == [False, False, False, False, True]
+    assert on["good"].to_list() == [True, False, False, False, True]
+    assert on["truth"].to_list() == [True, False, False, False, True]
+    off = classify_truth(
+        _qa_table(), good, params=ConservativeParams(include_recovered=False), recovered_good=rec
+    )
+    assert off["good"].to_list() == [True, False, False, False, False]
+    assert off["truth"].to_list() == [True, False, False, False, False]
 
 
 def test_pearson_finite_requires_min_n_and_ignores_nan():

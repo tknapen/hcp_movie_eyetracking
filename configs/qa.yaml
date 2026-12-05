@@ -58,4 +58,8 @@ conservative:
   flicker_tr_max_fraction: 0.5  # flicker_mode tr: drop a TR with more flicker than this
   centring: median              # per-run centring: median | detrend (linear, then median)
   clock_tol_ms: 5.0             # |median TRIALID spacing - 1000 ms| must be <= this
+  synthetic_tr_grid: true       # incomplete TRIALIDs (49 runs: TRIALID 1 only) -> fitted TR grid
+  tr_clock_ms: 1000.058         # TR on the EyeLink clock: median slope over 600 full-marker runs
+  grid_resid_max_ms: 100.0      # reject the fitted grid if a present marker is further off
   truth_pool: good              # ground truth = GOOD-tier runs (PI, 2026-12-04) | usable
+  include_recovered: true       # + runs graded GOOD after the 500 Hz/HTARGET + grid fix (PI, 2026-12-05)

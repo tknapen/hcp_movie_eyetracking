@@ -8,6 +8,7 @@ because the design hinges on auto-detecting it per file rather than trusting any
 
 import re
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -38,12 +39,17 @@ class AscHeader:
         From the ``SAMPLES ... RATE`` line.
     binocular : bool
         Whether both eyes are present.
+    htarget : bool
+        Whether the samples carry the remote-mode head-target columns (``SAMPLES ...
+        HTARGET``: target x, y, distance and a status-flag word after the usual fields;
+        68 HCP 500 Hz runs).
     """
 
     display_width_px: int | None
     display_height_px: int | None
     eyes: tuple[str, ...]
     sampling_rate_hz: float | None
+    htarget: bool = False
 
     @property
     def binocular(self) -> bool:
@@ -74,6 +80,7 @@ def detect_asc_header(path: Path, *, max_lines: int = 400) -> AscHeader:
     width = height = None
     eyes: list[str] = []
     rate: float | None = None
+    htarget = False
     with path.open("r", errors="replace") as fh:
         for _, line in zip(range(max_lines), fh, strict=False):
             if (m := _DISPLAY_RE.search(line)) and width is None:
@@ -84,7 +91,31 @@ def detect_asc_header(path: Path, *, max_lines: int = 400) -> AscHeader:
                 eyes = [e for e, present in (("left", left), ("right", right)) if present]
                 if (m := _RATE_RE.search(line)) and rate is None:
                     rate = float(m.group(1))
-    return AscHeader(width, height, tuple(eyes), rate)
+                htarget = htarget or re.search(r"\bHTARGET\b", line) is not None
+    return AscHeader(width, height, tuple(eyes), rate, htarget)
+
+
+# HTARGET appends 4 whitespace-separated tokens to every sample line: target x, y,
+# distance (each "." when lost) and the 13-character head-target status word.
+_HTARGET_TOKENS = 4
+
+
+def strip_htarget(src: Path, dst: Path) -> Path:
+    """Copy an ``.asc`` without its remote-mode ``HTARGET`` columns.
+
+    ``pymovements`` 0.27 reads the ``SAMPLES`` line's ``RATE`` from a fixed token pattern
+    and fails on ``SAMPLES GAZE LEFT HTARGET RATE 500.00 ...``; the extra sample columns
+    would not match its sample regex either. Gaze, pupil, messages and events are copied
+    unchanged; only the ``HTARGET`` token and the last four tokens of each sample line go.
+    """
+    with Path(src).open("r", errors="replace") as fin, Path(dst).open("w") as fout:
+        for line in fin:
+            if line[:1].isdigit() and len(tok := line.split()) > 2 * _HTARGET_TOKENS:
+                line = "\t".join(tok[:-_HTARGET_TOKENS]) + "\n"
+            elif line.startswith(("SAMPLES", "EVENTS", "START")):
+                line = re.sub(r"\tHTARGET\b", "", line)
+            fout.write(line)
+    return Path(dst)
 
 
 def edf_to_asc(edf_path: Path, asc_path: Path, *, flags: tuple[str, ...] = ("-y",)) -> Path:
@@ -179,6 +210,9 @@ def read_asc(
 
     Notes
     -----
+    Remote-mode files (``HTARGET``) are parsed from a temporary copy without the
+    head-target columns (:func:`strip_htarget`).
+
     ``pixel`` is split into ``x_px``/``y_px``; the EyeLink ``EBLINK`` events come through
     in ``events`` (so no ``hedfpy`` is needed for blink masking). Pupil is the raw
     EyeLink area; physiological pupil bandpass is deferred to ``hedfpy`` in the heavy env.
@@ -193,8 +227,14 @@ def read_asc(
         pats.extend(patterns)
     if trialid:
         pats.append({"pattern": r"TRIALID (?P<tr>\d+)", "column": "tr"})
+    header = detect_asc_header(path)
     try:
-        gaze = pm.gaze.from_asc(str(path), patterns=pats or None, events=True)
+        if header.htarget:
+            with tempfile.TemporaryDirectory(prefix="hcpet_asc_") as tmp:
+                clean = strip_htarget(path, Path(tmp) / path.name)
+                gaze = pm.gaze.from_asc(str(clean), patterns=pats or None, events=True)
+        else:
+            gaze = pm.gaze.from_asc(str(path), patterns=pats or None, events=True)
     except Exception as exc:
         raise HcpetError(f"pymovements failed to parse {path}: {exc}") from exc
 
@@ -212,4 +252,4 @@ def read_asc(
         samples = samples.rename({"time": "time_ms"})
 
     events = gaze.events.frame if getattr(gaze, "events", None) is not None else pl.DataFrame()
-    return AscRecording(samples=samples, events=events, header=detect_asc_header(path))
+    return AscRecording(samples=samples, events=events, header=header)

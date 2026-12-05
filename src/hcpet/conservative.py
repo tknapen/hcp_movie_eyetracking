@@ -263,6 +263,61 @@ def tr_windows(
     return np.stack([i0, i1], axis=1).astype(np.int64)
 
 
+@dataclass(frozen=True, slots=True)
+class TrGrid:
+    """The TR onsets of one run and where they came from.
+
+    ``mode`` is ``"markers"`` (every ``TRIALID 1..n_tr`` present: the markers are used),
+    ``"fitted"`` (some missing: ``a + (k-1) tr_clock_ms``, ``a`` the median over the markers
+    present), or ``"none"`` (no marker in range, the fit is off by more than the
+    tolerance, or fitting is disabled). ``onset_ms`` is NaN where a TR has no onset.
+    ``resid_max_ms`` is the largest |marker - grid| over the markers present (NaN for
+    ``"markers"``).
+    """
+
+    onset_ms: Float[Array, " n_tr"]
+    mode: str
+    n_markers: int
+    resid_max_ms: float
+
+
+def tr_grid(
+    trialid: Int[Array, " m"],
+    onset_ms: Float[Array, " m"],
+    *,
+    n_tr: int,
+    fit: bool = True,
+    tr_clock_ms: float = 1000.058,
+    resid_max_ms: float = 100.0,
+) -> TrGrid:
+    """TR onsets from the ``TRIALID`` markers, fitted to a fixed-rate grid if incomplete.
+
+    The markers are stamped by the stimulus PC on display frames (their spacing is
+    quantised at ~16.7 ms: 967 / 983 / 1000 / 1017 / 1033 ms), so each marker sits up to
+    ~35 ms off the scanner's TR; a grid with the measured TR length is as accurate. With
+    one marker the error is that marker's jitter plus the slope spread over the run
+    (+-0.03 ms x 900 TRs, ~27 ms).
+    """
+    tid = np.asarray(trialid, dtype=np.int64)
+    on = np.asarray(onset_ms, dtype=np.float64)
+    keep = (tid >= 1) & (tid <= n_tr)
+    tid, on = tid[keep], on[keep]
+    onsets = np.full(n_tr, np.nan)
+    if tid.size == n_tr:
+        onsets[tid - 1] = on
+        return TrGrid(onsets, "markers", n_tr, float("nan"))
+    if not fit or tid.size == 0:
+        onsets[tid - 1] = on
+        return TrGrid(onsets, "none", int(tid.size), float("nan"))
+    a = float(np.median(on - (tid - 1) * tr_clock_ms))
+    grid = a + np.arange(n_tr) * tr_clock_ms
+    resid = float(np.max(np.abs(on - grid[tid - 1])))
+    if resid > resid_max_ms:
+        onsets[tid - 1] = on
+        return TrGrid(onsets, "none", int(tid.size), resid)
+    return TrGrid(grid, "fitted", int(tid.size), resid)
+
+
 def tr_count(mask: Bool[Array, " n"], windows: Int[Array, "n_tr 2"]) -> Int[Array, " n_tr"]:
     """Number of ``True`` samples inside each TR window."""
     c = np.concatenate([[0], np.cumsum(np.asarray(mask, dtype=bool), dtype=np.int64)])
@@ -456,21 +511,31 @@ def binned_median(
 
 
 def classify_truth(
-    qa: pl.DataFrame, good_runs: set[str], *, params: ConservativeParams
+    qa: pl.DataFrame,
+    good_runs: set[str],
+    *,
+    params: ConservativeParams,
+    recovered_good: set[str] | frozenset[str] = frozenset(),
 ) -> pl.DataFrame:
-    """Add ``good``, ``truth`` and ``contributor`` to the per-run QA table.
+    """Add ``recovered``, ``good``, ``truth`` and ``contributor`` to the per-run QA table.
 
     ``qa`` needs ``subject, movie, error, usable, frac_tr_valid``; ``good_runs`` holds
-    ``"<subject>_<MOVIE>"`` of the GOOD-tier runs. A run is ground ``truth`` if it cleaned
-    without error and passed the clock/marker gates, and (``truth_pool == "good"``) is
-    GOOD-tier. It *contributes* to the group median if it is truth and kept at least
+    ``"<subject>_<MOVIE>"`` of the GOOD-tier runs, ``recovered_good`` those graded GOOD
+    only after the HTARGET parser fix and the fitted TR grid (counted as GOOD iff
+    ``include_recovered``). A run is ground ``truth`` if it cleaned without error and
+    passed the clock/marker gates, and (``truth_pool == "good"``) is GOOD-tier. It
+    *contributes* to the group median if it is truth and kept at least
     ``contrib_min_tr_frac`` of its TRs.
     """
     ok = (pl.col("error").fill_null("") == "") & pl.col("usable").fill_null(False)
-    good = pl.concat_str("subject", "movie", separator="_").is_in(sorted(good_runs))
+    key = pl.concat_str("subject", "movie", separator="_")
+    recovered = key.is_in(sorted(recovered_good))
+    good = key.is_in(sorted(good_runs))
+    if params.include_recovered:
+        good = good | recovered
     in_pool = pl.col("good") if params.truth_pool == "good" else pl.lit(True)
     return (
-        qa.with_columns(good.alias("good"))
+        qa.with_columns(recovered.alias("recovered"), good.alias("good"))
         .with_columns((ok & in_pool).alias("truth"))
         .with_columns(
             (

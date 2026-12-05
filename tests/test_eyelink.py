@@ -13,6 +13,7 @@ from hcpet.eyelink import (
     compute_qa,
     hcp_geometry,
     load_run_samples,
+    parse_and_align,
     to_tr_grid,
 )
 
@@ -211,8 +212,60 @@ def test_load_once_clean_many_matches_the_one_shot_wrapper(synthetic_hcp_asc):
 
 
 def test_clean_conservative_run_flags_missing_markers(synthetic_hcp_asc):
-    run = clean_conservative_run(synthetic_hcp_asc, n_tr=6)
+    run = clean_conservative_run(
+        synthetic_hcp_asc, n_tr=6, params=ConservativeParams(synthetic_tr_grid=False)
+    )
     assert run.qa["n_markers"] == 4
     assert run.qa["markers_ok"] is False
+    assert run.qa["tr_grid"] == "none"
     assert run.qa["usable"] is False
     assert run.per_tr["gaze_x_dva"].to_list()[4:] == [None, None]
+
+
+def test_fitted_grid_past_the_recording_end_leaves_those_trs_empty(synthetic_hcp_asc):
+    """Default: the 4 markers fit a grid, so the run is usable; TRs 4-5 hold no samples."""
+    run = clean_conservative_run(synthetic_hcp_asc, n_tr=6)
+    assert run.qa["tr_grid"] == "fitted"
+    assert run.qa["grid_resid_ms"] < 0.2  # 3 TRs x the 0.058 ms clock offset
+    assert run.qa["usable"] is True
+    assert run.per_tr["gaze_x_dva"].to_list()[4:] == [None, None]
+
+
+def _only_first_marker(src, tmp_path):
+    lines = [
+        ln for ln in src.read_text().splitlines() if "TRIALID" not in ln or ln.endswith("TRIALID 1")
+    ]
+    out = tmp_path / "one_marker_7T_MOV1_eyetrack.asc"
+    out.write_text("\n".join(lines) + "\n")
+    return out
+
+
+def test_single_marker_run_on_a_fitted_grid_matches_the_full_marker_run(
+    synthetic_hcp_asc, tmp_path
+):
+    """49 HCP runs carry only TRIALID 1: on the fitted grid (here at the fixture's exact
+    1000 ms clock) they must clean exactly like the same run with every marker."""
+    one = _only_first_marker(synthetic_hcp_asc, tmp_path)
+    p = ConservativeParams(tr_clock_ms=1000.0)
+    full = clean_conservative_run(synthetic_hcp_asc, n_tr=4, params=p)
+    fitted = clean_conservative_run(one, n_tr=4, params=p)
+    assert fitted.qa["n_markers"] == 1
+    assert fitted.qa["tr_grid"] == "fitted"
+    assert fitted.qa["usable"] is True
+    assert fitted.per_tr.equals(full.per_tr)
+    off = clean_conservative_run(one, n_tr=4, params=ConservativeParams(synthetic_tr_grid=False))
+    assert off.qa["usable"] is False
+    assert off.per_tr["gaze_x_dva"].null_count() == 3
+
+
+def test_parse_and_align_fits_a_grid_to_a_single_marker(synthetic_hcp_asc, tmp_path):
+    one = _only_first_marker(synthetic_hcp_asc, tmp_path)
+    full = parse_and_align(synthetic_hcp_asc, n_tr_expected=4)
+    assert full.tr_grid == "markers"
+    unfit = parse_and_align(one, n_tr_expected=4)
+    assert unfit.clock_ok is False
+    assert unfit.samples["tr"].unique().to_list() == [0]
+    fitted = parse_and_align(one, n_tr_expected=4, fit_grid=True, tr_clock_ms=1000.0)
+    assert fitted.tr_grid == "fitted"
+    assert fitted.clock_ok is True
+    assert fitted.samples.select("time_ms", "tr").equals(full.samples.select("time_ms", "tr"))

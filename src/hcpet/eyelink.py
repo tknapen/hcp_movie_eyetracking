@@ -23,6 +23,7 @@ from hcpet.conservative import (
     nominal_samples,
     to_tr_grid_strict,
     tr_count,
+    tr_grid,
     tr_windows,
 )
 from hcpet.errors import AlignmentError
@@ -81,7 +82,12 @@ class AlignedRun:
     median_tr_ms : float
         Median spacing between consecutive ``TRIALID`` markers (should be ~1000 ms).
     clock_ok : bool
-        Whether the marker spacing is within tolerance of 1000 ms.
+        Whether the marker spacing is within tolerance of 1000 ms (for a fitted grid: the
+        grid fits, and with two or more markers their spacing is within tolerance).
+    tr_grid : str
+        ``"markers"`` (samples take the forward-filled ``TRIALID``) or ``"fitted"``
+        (incomplete markers; samples take the TR of a fitted grid, see
+        :func:`hcpet.conservative.tr_grid`).
     """
 
     samples: pl.DataFrame
@@ -90,6 +96,7 @@ class AlignedRun:
     n_trials: int
     median_tr_ms: float
     clock_ok: bool
+    tr_grid: str = "markers"
 
 
 def ingest(hcp_raw_root: Path, out_dir: Path) -> pl.DataFrame:
@@ -110,6 +117,9 @@ def parse_and_align(
     *,
     n_tr_expected: int,
     clock_tol_ms: float = 5.0,
+    fit_grid: bool = False,
+    tr_clock_ms: float = 1000.058,
+    grid_resid_max_ms: float = 100.0,
 ) -> AlignedRun:
     """Parse one ``.asc`` and map EyeLink samples onto the TR grid via ``TRIALID``.
 
@@ -128,6 +138,10 @@ def parse_and_align(
         ``[0, n_tr_expected)``.
     clock_tol_ms : float
         Tolerance on the median marker spacing vs 1000 ms.
+    fit_grid, tr_clock_ms, grid_resid_max_ms
+        If ``fit_grid`` and some of the ``n_tr_expected`` markers are missing (49 HCP runs
+        carry only ``TRIALID 1``), assign samples to a TR grid fitted to the markers
+        present (:func:`hcpet.conservative.tr_grid`). Runs with every marker are unchanged.
 
     Returns
     -------
@@ -158,11 +172,25 @@ def parse_and_align(
     if not clock_ok:
         log.warning("clock_off", asc=asc_path.name, median_tr_ms=median_tr_ms, n_trials=n_trials)
 
-    t0_ms = float(onset_ms[0])
     sr = float(rec.header.sampling_rate_hz or 1000.0)
+    grid = tr_grid(
+        onsets["trialid"].to_numpy(),
+        onset_ms,
+        n_tr=n_tr_expected,
+        fit=fit_grid,
+        tr_clock_ms=tr_clock_ms,
+        resid_max_ms=grid_resid_max_ms,
+    )
+    if grid.mode == "fitted":
+        t0_ms = float(grid.onset_ms[0])
+        clock_ok = n_trials < 2 or bool(abs(median_tr_ms - 1000.0) <= clock_tol_ms)
+        tr_expr = ((pl.col("time_ms") - t0_ms) / tr_clock_ms).floor().cast(pl.Int64)
+    else:
+        t0_ms = float(onset_ms[0])
+        tr_expr = pl.col("trialid") - 1  # TRIALID is 1-based -> 0-based movie TR
     aligned = (
         samples.with_columns(
-            (pl.col("trialid") - 1).alias("tr"),  # TRIALID is 1-based -> 0-based movie TR
+            tr_expr.alias("tr"),
             ((pl.col("time_ms") - t0_ms) / 1000.0).alias("time_s"),
         )
         .filter(pl.col("tr").is_not_null() & (pl.col("tr") >= 0) & (pl.col("tr") < n_tr_expected))
@@ -175,6 +203,7 @@ def parse_and_align(
         n_trials=n_trials,
         median_tr_ms=median_tr_ms,
         clock_ok=clock_ok,
+        tr_grid="fitted" if grid.mode == "fitted" else "markers",
     )
 
 
@@ -512,17 +541,28 @@ def clean_run_samples(
     """Clean a parsed recording with ``params`` and bin it to ``n_tr`` TRs.
 
     Masking happens on the whole recording before the TR crop, so the DMZ sees loss
-    before TR 0. TR k (0-based) opens at ``TRIALID k+1``; a TR whose marker is absent is
-    all-NaN. ``qa["usable"]`` is ``clock_ok and markers_ok``.
+    before TR 0. TR k (0-based) opens at ``TRIALID k+1``. If markers are missing and
+    ``params.synthetic_tr_grid``, the TRs follow a grid fitted to the markers present
+    (:func:`hcpet.conservative.tr_grid`); otherwise a TR whose marker is absent is all-NaN.
+    ``qa["usable"]`` is ``clock_ok and markers_ok`` for a run with every marker, and for a
+    fitted grid that the grid fits (and, with two or more markers, ``clock_ok``).
     """
     params = params or ConservativeParams()
     sr = samples.sampling_rate_hz
     onset_ms, trialid = samples.onset_ms, samples.trialid
     median_tr_ms = float(np.median(np.diff(onset_ms))) if onset_ms.size > 1 else float("nan")
     clock_ok = bool(abs(median_tr_ms - 1000.0 * tr_s) <= params.clock_tol_ms)
-    present = (trialid >= 1) & (trialid <= n_tr)
-    n_markers = int(present.sum())
-    markers_ok = n_markers == n_tr
+    grid = tr_grid(
+        trialid,
+        onset_ms,
+        n_tr=n_tr,
+        fit=params.synthetic_tr_grid,
+        tr_clock_ms=params.tr_clock_ms,
+        resid_max_ms=params.grid_resid_max_ms,
+    )
+    n_markers = grid.n_markers
+    markers_ok = grid.mode == "markers"
+    usable = (markers_ok and clock_ok) or (grid.mode == "fitted" and (n_markers < 2 or clock_ok))
 
     trace = clean_conservative(
         samples.time_ms,
@@ -536,9 +576,8 @@ def clean_run_samples(
     )
     nominal = nominal_samples(sr, tr_s)
     windows = np.zeros((n_tr, 2), dtype=np.int64)
-    windows[trialid[present] - 1] = tr_windows(
-        trace.time_ms, onset_ms[present], tr_ms=1000.0 * tr_s
-    )
+    have = np.isfinite(grid.onset_ms)
+    windows[have] = tr_windows(trace.time_ms, grid.onset_ms[have], tr_ms=1000.0 * tr_s)
 
     def frac(mask: np.ndarray) -> np.ndarray:
         return tr_count(mask, windows) / nominal
@@ -589,7 +628,9 @@ def clean_run_samples(
         "median_tr_ms": median_tr_ms,
         "clock_ok": clock_ok,
         "markers_ok": markers_ok,
-        "usable": clock_ok and markers_ok,
+        "tr_grid": grid.mode,
+        "grid_resid_ms": grid.resid_max_ms,
+        "usable": usable,
         "removed_fraction_in_tr": float(tr_count(trace.removed, windows).sum() / max(in_tr, 1)),
         "frac_tr_valid": float(np.all(np.isfinite(path), axis=1).mean()),
         "n_tr_flicker_dropped": int(dropped.sum()),

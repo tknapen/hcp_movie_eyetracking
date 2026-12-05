@@ -146,6 +146,14 @@ class ConservativeParams(BaseModel):
     per-timepoint diagnostic unless ``flicker_mode`` opts into a mask. Every field can be
     varied (``conservative_variant``, ``scripts/sweep_conservative.py``); the bounds below
     are the PI's floors, so no variant can leave them.
+
+    Runs whose ``TRIALID`` markers are incomplete (49 HCP runs carry only ``TRIALID 1``)
+    get a fitted TR grid when ``synthetic_tr_grid``: onsets ``a + (k-1) tr_clock_ms`` with
+    ``a`` the median over the markers present, rejected if a present marker sits more than
+    ``grid_resid_max_ms`` off the grid. ``tr_clock_ms`` is the TR length on the EyeLink
+    clock, measured over the 600 runs with full markers (median slope 1000.058 ms).
+    ``include_recovered`` adds the runs graded GOOD only after the HTARGET parser fix and
+    the fitted grid (the PI asked to integrate the 500 Hz runs, 2026-12-05).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -163,7 +171,11 @@ class ConservativeParams(BaseModel):
     flicker_tr_max_fraction: float = Field(0.5, ge=0.0, le=1.0)
     centring: Literal["median", "detrend"] = "median"
     clock_tol_ms: float = Field(5.0, gt=0.0)
+    synthetic_tr_grid: bool = True
+    tr_clock_ms: float = Field(1000.058, gt=990.0, lt=1010.0)
+    grid_resid_max_ms: float = Field(100.0, gt=0.0)
     truth_pool: Literal["good", "usable"] = "good"
+    include_recovered: bool = True
 
 
 # Keys that change the per-run cleaning (re-clean every run) vs. keys that only change
@@ -179,10 +191,20 @@ CLEAN_LEVEL_KEYS = frozenset(
         "flicker_tr_max_fraction",
         "centring",
         "clock_tol_ms",
+        "synthetic_tr_grid",
+        "tr_clock_ms",
+        "grid_resid_max_ms",
     }
 )
 REFERENCE_LEVEL_KEYS = frozenset(
-    {"min_contrib", "contrib_min_tr_frac", "test_min_content_frac", "min_scored_trs", "truth_pool"}
+    {
+        "min_contrib",
+        "contrib_min_tr_frac",
+        "test_min_content_frac",
+        "min_scored_trs",
+        "truth_pool",
+        "include_recovered",
+    }
 )
 
 
