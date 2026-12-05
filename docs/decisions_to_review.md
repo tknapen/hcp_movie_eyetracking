@@ -64,6 +64,48 @@ tol 5 ms. Plan-derived, not tuned to this data. **Reflect:** any you want revisi
 *Added on restart (2026-08-20), from the July production phase — details in
 `stageB_production.md`:*
 
+## ★★17. Three putative training traces, a data-quality report, a Phase-2 CV design (2026-12-05)
+Per the PI's fourth round (docs/stageB_groupmedian.md):
+- **Trace C:** the median of every usable in-scanner run (any tier) plus every offline run,
+  123–132 + 19–21 per movie. It is the most reliable label (split-half 0.98–0.99), but it
+  is trace A in effect: it correlates 0.98–0.99 with A, because the offline runs are
+  outvoted 6 to 1.
+- **The three compared:**
+  - A GOOD in-scanner run is predicted equally well by C-LOO and A-LOO (r 0.70–0.72),
+    and by B at 0.64–0.68.
+  - The single-subject reliability of unselected in-scanner runs (0.35–0.38) is below
+    the offline rig's (0.39–0.47).
+  - GOOD's 0.45–0.49 is inflated by its selection on r with C̄.
+- **Data quality:** `dash_gm_quality.html`, in `dash_gm_report.html` with everything else.
+  - Drift is small: rest-block fixation drifts 0.3–0.4 dva per 10 minutes, and drift
+    barely predicts agreement.
+  - Edge time, jitter and the fraction of TRs kept do predict agreement.
+  - No validation exists in the files.
+- **CV design** (proposal, `docs/superpowers/plans/2026-12-05-gm-phase2-cv-design.md`):
+  - 5 subject-grouped folds; A and C are rebuilt per fold without the test subjects.
+  - Test pool: 193 GOOD runs from 76 subjects, scored on their own conservative gaze.
+  - Paired comparisons; decision rule fixed in advance.
+  - Stage 1 is about 10–20 GPU-hours.
+
+**Reflect:**
+- Should C weight the two datasets equally rather than by run count?
+- Is the GOOD test pool acceptable, given its selection bias (the plan also scores an
+  unselected pool)?
+- Approve CV stage 1?
+
+## ★★16. 500 Hz runs parsed, a fitted TR grid for single-marker runs, an offline twin trace (2026-12-05)
+Per the PI's third round (docs/stageB_groupmedian.md):
+- **HTARGET parsing.** The 68 remote-mode 500 Hz files broke pymovements. `read_asc` now parses a temporary copy without the head-target columns.
+- **Fitted TR grid.** 49 runs carry only `TRIALID 1`, and 2 more lose their markers part-way. They get a grid fitted to the markers present (TR = 1000.058 ms on the EyeLink clock, the median over 600 full-marker runs). A present marker more than 100 ms off the grid rejects the run.
+  - The markers themselves are rounded to the 60 Hz display frame (spacing 967 / 983 / 1000 / 1017 / 1033 ms), so they carry about ±17–33 ms of jitter anyway.
+  - `scripts/validate_tr_grid.py` measures the cost of the fit on every full-marker run.
+- **Recovered grading.** Stage A grades the recovered runs in a separate table (`usability_table_recovered.tsv`); the original table and the Stage-B pools are unchanged.
+- **Switches.** Both are on by default and both are sweep arms: `synthetic_tr_grid` (the fitted grid) and `include_recovered` (the recovered GOOD runs join the pool).
+- **Offline twin trace.** The offline replication (left eye, full 1920×1080 screen) goes through the same cleaner and reference code under one parameter set. `dash_gm_compare.html` sets the two medians side by side.
+- **Centring.** Per-run median (it beat detrend on the sweep). Screen edges: the full screen, as before.
+
+**Reflect:** the recovered runs enter a GOOD pool that Stage A graded with the same thresholds. The fitted-grid runs depend on the fixed clock: accept, or keep them out (`synthetic_tr_grid: false`)? Which of the two traces trains Phase 2, or both?
+
 ## ★★15. Group-median gaze reference: >50%-valid TRs, ≥150 ms dead zone, GOOD runs, swept (2026-12-04)
 Per the PI's spec (Nau et al. 2025 recipe) and decisions of 2026-12-04, Phase 1 of the
 group-median training:

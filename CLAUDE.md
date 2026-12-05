@@ -59,7 +59,7 @@ units/coordinate contract** (`src/hcpet/geometry.py` + `src/hcpet/gaze.py`).
 
 ### Verified facts (don't re-litigate; see docs/PLAN.md)
 
-- **Group-median gaze reference** (2026-12-04): conservatively cleaned EyeLink of the GOOD runs (±150 ms dead zone minimum, TRs need >50% valid samples, flicker a per-TR diagnostic) → per-TR nanmedian; every parameter variable and swept (`just gm-sweep`) — docs/stageB_groupmedian.md.
+- **Group-median gaze reference** (2026-12-04): conservatively cleaned EyeLink of the GOOD runs (±150 ms dead zone minimum, TRs need >50% valid samples, flicker a per-TR diagnostic) → per-TR nanmedian; every parameter variable and swept (`just gm-sweep`) — docs/stageB_groupmedian.md. Since 2026-12-05: 500 Hz HTARGET files parse (`io.strip_htarget`), TRIALID-1-only runs get a fitted TR grid, their Stage-A tiers live in `usability_table_recovered.tsv` (`just gm-recover`); the offline replication gets the same pipeline (`just gm-offline`) and is compared with the in-scanner median (`just gm-compare`). Three putative training traces: A in-scanner GOOD (`gm/`), B offline (`gm_offline/`), C combined usable in-scanner + offline (`gm_combined/`, `just gm-combined`); data quality `just gm-quality`; all on one page `just gm-report`; Phase-2 CV design: docs/superpowers/plans/2026-12-05-gm-phase2-cv-design.md.
 - HCP in-scanner ET is **monocular** (usually left) at **1024×768**; the offline rig
   is **binocular 1920×1080** (HV13-calibrated). Auto-detect eye config + `DISPLAY_COORDS`
   per file. The only valid cross-cohort frame is **degrees of visual angle (dva)**.

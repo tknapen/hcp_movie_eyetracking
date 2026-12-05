@@ -53,9 +53,46 @@ How each is implemented:
 | **Every parameter variable**, and the best settings tested. | Every key of `configs/qa.yaml` `conservative:` is overridable (`--set key=value`). `configs/gm_sweep.yaml` lists the values to try, and `just gm-sweep` + `just gm-sweep-report` score each setting (below). |
 | Flicker is a **diagnostic, timepoint by timepoint**. | `flicker_mode: diagnostic`: each TR's flicker fraction is stored and analysed per TR (below), but nothing is removed. `flicker_mode: tr` (drop TRs with > `flicker_tr_max_fraction` flicker) and `sample` (mask the samples, with the dead zone) are sweep arms. |
 
-Still open: the screen edge against the full 1024×768 vs the movie frame (Q6), the 68 ×
-500 Hz `HTARGET` runs that the parser rejects (Q7), and centring (median vs detrend, Q3,
-now a sweep arm).
+## The PI's decisions (2026-12-05, third round)
+
+> - Centering: no preference from first principles - choose the best one.
+> - Full screen
+> - yeah try to integrate the 500 Hz ones.
+>
+> Please also create a separate per TR median trace, putatively for training, based on the
+> offline experiment, based on the same pipeline. And compare the two putative training
+> trace types: this is possibly a nice indicator for signal quality effects
+>
+> -Decision follows later
+
+| Decision | Implementation |
+|---|---|
+| Centring: choose the best (Q3). | **Per-run median** stays the baseline: it beat linear detrend on r with C̄ (0.894 vs 0.890) at equal split-half and LOO r. The sweep arm `centring: detrend` stays (see Phase 1 results). |
+| **Full screen** (Q6). | The edge test was already on the full display (`DISPLAY_COORDS`: 1024×768 in-scanner, 1920×1080 offline), not the movie frame; unchanged. |
+| **Integrate the 500 Hz runs** (Q7). | Two fixes. (1) The 68 remote-mode files (`SAMPLES ... HTARGET`, 500 Hz) broke pymovements; `hcpet.io.read_asc` now parses a temporary copy without the head-target columns (`strip_htarget`). (2) 49 runs carry only `TRIALID 1` (16 of the 500 Hz ones, 33 at 1 kHz), 2 more stop early: they get a TR grid fitted to the markers present (`hcpet.conservative.tr_grid`, `synthetic_tr_grid: true`, TR = `tr_clock_ms` = 1000.058 ms on the EyeLink clock, measured). Stage A grades them in a separate table (`just gm-recover` → `usability_table_recovered.tsv`; the original table and the Stage-B pools are untouched), and its GOOD runs join the pool when `include_recovered: true`. Both switches are sweep arms. |
+| An **offline** median trace by the same pipeline, and a comparison. | `just gm-offline`: the offline replication (desktop EyeLink, left eye) through the same cleaner (`hcpet.offline.load_offline_samples` puts each run on the HCP TR grid from its movie onset) and the same reference code, under the same `configs/qa.yaml` parameters → `data/generated/gm_offline/`, `dash_gm_gaze_offline.html`. `just gm-compare`: agreement, reliability vs n, prediction of individuals, and per-TR divergence → `dash_gm_compare.html` (below). |
+| Sign-off. | Later. Phase 2 still waits. |
+
+## The PI's requests (2026-12-05, fourth round)
+
+> I thought it might be nice to create a third putative training set based on all possible
+> valid traces, even combining in scanner and offline gaze samples for maximal median
+> robustness. So for our training sweep we could use those main 3 versions of the training
+> data. Perhaps you can already in parallel make a plan for the train/test CV splits we'll
+> need to create to adjudicate between the different training traces? We'll need plenty of
+> high quality single subject gaze traces in scanner to test on. So train on those
+> population medians, test on single subject data with good gaze traces. Also, please
+> provide a full report on in scanner asc data quality with things like drifts, etc, in a
+> proper readable format dashboard - and integrate it with the group median analysis one,
+> which should also feature a lot of detailed figures and analyses.
+
+| Request | Implementation |
+|---|---|
+| A **third trace (C)** from every valid trace, in-scanner + offline. | `just gm-combined` (`scripts/build_combined_reference.py`): every in-scanner run that cleaned, passed the gates and kept ≥ `contrib_min_tr_frac` of its TRs, whatever its Stage-A tier, plus every offline contributor; the same per-TR nanmedian → `data/generated/gm_combined/reference/`. |
+| The **three traces** for the training sweep. | A = in-scanner GOOD (`gm/reference`), B = offline (`gm_offline/reference`), C = combined (`gm_combined/reference`). `just gm-compare` now sets all three side by side. |
+| A **CV plan** to adjudicate between them. | `docs/superpowers/plans/2026-12-05-gm-phase2-cv-design.md` (proposal): 5 subject-grouped folds; A and C rebuilt per fold without the test subjects; test on held-out GOOD runs' own conservative gaze (193 runs / 76 subjects); a decision rule fixed in advance. |
+| A **data-quality report** on the in-scanner `.asc` data, drift included. | `just gm-quality` (`scripts/build_quality_report.py`, `hcpet.gazequality`, `hcpet.io.calibration_info`) → `gm/quality/runs_quality.tsv`, `dash_gm_quality.html`. |
+| **Integrate** it with the group-median analysis, with detailed figures. | `just gm-report` (`scripts/build_gm_report.py`) → `dash_gm_report.html`: one page, contents sidebar; quality, traces A / B / C, the comparison, the sweep and the CV design. |
 
 ## The cleaner (Phase 1)
 
@@ -114,6 +151,11 @@ just gm-clean 24          # baseline traces -> data/generated/gm/conservative/ (
 just gm-reference         # -> data/generated/gm/reference/, results/dashboard/dash_gm_gaze.html
 just gm-sweep 32          # every sweep setting -> data/generated/gm/sweep/runs/
 just gm-sweep-report      # -> data/generated/gm/sweep/summary.tsv, dash_gm_sweep.html
+just gm-offline 16        # trace B: the offline replication -> data/generated/gm_offline/
+just gm-combined          # trace C: usable in-scanner + offline -> data/generated/gm_combined/
+just gm-compare           # A vs B vs C -> data/generated/gm_compare/, dash_gm_compare.html
+just gm-quality 12        # data quality -> data/generated/gm/quality/, dash_gm_quality.html
+just gm-report            # everything on one page -> dash_gm_report.html
 # another baseline, e.g. after the PI picks a setting:
 just gm-clean 24 --set dmz_ms=250 --out data/generated/gm_dmz250
 just gm-reference --gm data/generated/gm_dmz250 --html results/dashboard/dash_gm_gaze_dmz250.html
@@ -180,6 +222,108 @@ Reading:
 
 Dashboards: private artifact https://claude.ai/artifact/KuQRgaf8n4EFt8MRSzpkgL
 (`dash_gm_gaze.html`, `dash_gm_sweep.html`).
+
+## Phase 1 results, update (2026-12-05: 500 Hz runs, three traces, data quality)
+
+**Re-clean** (`just gm-clean 24 --force`, new defaults: HTARGET parsing, fitted TR grid).
+
+| | 1 kHz | 500 Hz | Total |
+|---|---|---|---|
+| Runs with an `.asc` | | | 650 |
+| Cleaned | 581 | 68 | 649 (was 581) |
+| All TRIALID markers | 535 | 51 | 586 |
+| Fitted grid (markers missing) | 37 | 17 | 54 |
+| Grid rejected (a marker > 100 ms off) | 9 | 0 | 9 |
+| **Usable** | | | **640** (was 535) |
+
+- The one failure left is 233326 MOVIE2, which has no `TRIALID` at all.
+- **The fitted grid costs nothing measurable.** On the 586 full-marker runs, a grid
+  fitted from `TRIALID 1` alone ends a median of 31 ms off the last marker (5–95 %:
+  −46 to +5 ms). The per-TR path keeps r = 0.992 / 0.994 (x / y, median; 5th percentile
+  0.980 / 0.983) and moves by 0.045 dva per TR (median; `just gm-validate-grid`,
+  `gm/tr_grid_validation.tsv`). 500 Hz and 1 kHz runs agree equally well.
+
+**Trace A** (in-scanner GOOD incl. recovered; `gm/reference/checks.tsv`):
+
+| Movie | Contributors (recovered) | Min / median per TR | Split-half x / y | LOO r | r C̄ x / y |
+|---|---|---|---|---|---|
+| MOVIE1 | 46 (10) | 15 / 41 | 0.970 / 0.966 | 0.712 | 0.883 / 0.881 |
+| MOVIE2 | 48 (14) | 9 / 44 | 0.974 / 0.971 | 0.714 | 0.904 / 0.925 |
+| MOVIE3 | 59 (14) | 21 / 54 | 0.975 / 0.973 | 0.704 | 0.884 / 0.907 |
+| MOVIE4 | 44 (15) | 6 / 41 | 0.978 / 0.952 | 0.684 | 0.927 / 0.890 |
+
+- Split-half rises from 0.93–0.97 to 0.95–0.98 with the 53 recovered contributors; LOO r
+  and r with C̄ are unchanged.
+- Escalation (as before): MOVIE1 r(median, detrend-centred median) on y is 0.976 (< 0.98).
+
+**Trace C** (combined; `gm_combined/reference/checks.tsv`):
+
+| Movie | In-scanner + offline | Min / median per TR | Split-half x / y | LOO r | r with A x / y | r with B x / y |
+|---|---|---|---|---|---|---|
+| MOVIE1 | 123 + 21 | 34 / 107 | 0.985 / 0.986 | 0.684 | 0.983 / 0.982 | 0.917 / 0.906 |
+| MOVIE2 | 119 + 19 | 31 / 106 | 0.987 / 0.984 | 0.686 | 0.993 / 0.988 | 0.909 / 0.947 |
+| MOVIE3 | 132 + 21 | 39 / 120 | 0.986 / 0.986 | 0.680 | 0.988 / 0.988 | 0.900 / 0.928 |
+| MOVIE4 | 130 + 21 | 30 / 117 | 0.990 / 0.980 | 0.654 | 0.990 / 0.982 | 0.941 / 0.920 |
+
+- C is the most reliable label: split-half 0.98–0.99.
+- C is in effect trace A. It correlates 0.98–0.99 with A and 0.99–1.00 with its own
+  in-scanner part, because the 21 offline runs are outvoted 6 to 1. Weighting the two
+  datasets equally would be a variant to add if the PI wants B's information to count.
+
+**The three compared** (`just gm-compare`, `gm_compare/compare.tsv`):
+
+| Movie | r(A, B) x / y | Distance A–B (dva) | Noise floor A / B | ρ₁ GOOD / usable / offline | GOOD run vs A-LOO / B / C-LOO |
+|---|---|---|---|---|---|
+| MOVIE1 | 0.875 / 0.867 | 0.75 | 0.56 / 0.83 | 0.48 / 0.37 / 0.40 | 0.712 / 0.664 / 0.717 |
+| MOVIE2 | 0.894 / 0.930 | 0.53 | 0.40 / 0.51 | 0.49 / 0.35 / 0.47 | 0.714 / 0.678 / 0.721 |
+| MOVIE3 | 0.869 / 0.902 | 0.80 | 0.53 / 0.96 | 0.46 / 0.38 / 0.39 | 0.704 / 0.638 / 0.701 |
+| MOVIE4 | 0.924 / 0.893 | 0.75 | 0.50 / 0.63 | 0.45 / 0.36 / 0.40 | 0.684 / 0.646 / 0.687 |
+
+- A and B agree at lag 0, with an SD ratio of 0.95–1.07, so the two datasets share a
+  scale. Their distance (0.53–0.80 dva) sits just above the in-scanner split-half noise
+  floor and within the offline one.
+- **Who predicts a GOOD in-scanner run best?** C-LOO ≈ A-LOO (0.70–0.72), then B
+  (0.64–0.68). Part of the advantage of A and C is shared in-scanner signal (same
+  scanner, same screen) and part is the GOOD selection: GOOD runs were picked for r ≥ 0.5
+  with C̄.
+- **Single-subject reliability** (Spearman–Brown ρ₁ from the split-half curve):
+  - GOOD 0.45–0.49, offline 0.39–0.47, all usable in-scanner runs only 0.35–0.38.
+  - The selection inflates GOOD's ρ₁. The unselected pool is the honest in-scanner number
+    and sits below the offline rig.
+  - About 15–18 GOOD runs equal the reliability of the 19–21 offline runs.
+- **Where A and B part:** at TRs where the people disagree among themselves. The
+  correlation of the A–B distance with each median's spread is ρ ≈ 0.40–0.53. In-scanner
+  flicker matters less (ρ 0.03–0.24), and so do invalid samples and eccentricity
+  (≤ 0.15).
+
+**Data quality** (`just gm-quality`, `dash_gm_quality.html`, `gm/quality/summary.tsv`;
+medians over runs):
+
+| Pool | Runs | TRs kept | Samples removed | Flicker | Rest drift x / y (dva per 10 min) | Residual drift x / y (dva) | Jitter x / y (dva) | r with independent median |
+|---|---|---|---|---|---|---|---|---|
+| GOOD | 199 | 0.89 | 0.15 | 0.15 | 0.39 / 0.28 | 0.93 / 0.89 | 1.20 / 0.93 | 0.655 |
+| other usable | 441 | 0.50 | 0.49 | 0.34 | 0.50 / 0.47 | 0.96 / 1.07 | 1.25 / 1.00 | 0.586 |
+| offline | 82 | 0.86 | 0.22 | 0.13 | 0.27 / 0.23 | 0.84 / 0.71 | 1.19 / 0.86 | 0.635 |
+
+- **Loss** is mostly blinks and missing samples, which are the same thing at 1 kHz
+  (ρ = 1.0 between the two). Valid samples fall to about 0.5 in GOOD runs and 0.2 in the
+  other usable runs during every rest block: the eyes close on the blank screen.
+- **Calibration.** Every file holds one HV5 calibration: 566 GOOD and 4 FAILED. 79 files
+  hold no calibration result. None holds a validation, so no accuracy in degrees exists.
+- **Drift is small and secondary.**
+  - Rest-block fixation drifts 0.3–0.4 dva per 10 minutes in GOOD runs. A few runs
+    jump by 4–7 dva between two blocks, which looks like head motion or a slipped pupil
+    fit.
+  - The run's slow deviation from the other dataset's median spans about 0.9 dva.
+  - Drift correlates only weakly with agreement (ρ −0.2 to −0.3).
+- **What predicts agreement** with independent viewers (usable in-scanner runs, n = 640):
+  time at the screen edge (ρ = −0.5), jitter (−0.4) and the fraction of TRs kept (+0.4).
+  Calibration fit and drift matter little.
+- **Quality is mostly a property of the person.** The fraction of TRs kept correlates
+  r = 0.60 between a subject's movies.
+
+Report: `dash_gm_report.html` integrates all of the above with the sweep and the CV
+design.
 
 ## Phase 2
 
