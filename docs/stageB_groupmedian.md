@@ -430,6 +430,20 @@ design.
   "offline precision" is a practical target, not a pure noise level. The repeated
   validation clip could separate the two (test–retest within a subject).
 
+## The PI's decisions (2026-12-05, sixth round)
+
+> None, we'll stay with GOOD. We can use the general correspondence with the offline data
+> as a validation but we'll keep everything based on in-scanner data.
+
+| Decision | Effect |
+|---|---|
+| **No offline-precision cut** ("None"). | Trace D and the `offline_matched` test pool are dropped. `just gm-titrate` stays as a Phase-1 diagnostic. |
+| **Test pool: GOOD.** | GOOD alone decides in the CV; the unselected `quality` pool is reported only. |
+| **Everything based on in-scanner data.** | Training labels are in-scanner only: **A** (GOOD) and **U** (every usable in-scanner run, i.e. C without its offline runs). B and C leave the training grid. |
+| **Offline correspondence as validation.** | The offline median B is a validation reference in the CV scorer (CV plan §5.1): never a label, selection criterion or tuning target. |
+
+The CV plan (`docs/superpowers/plans/2026-12-05-gm-phase2-cv-design.md`) is revised to match: 2 traces, ≈ 45 fits, ≈ 20–40 GPU-h.
+
 ## Phase 2
 
 _Not started; waits for the PI's sign-off on Phase 1._

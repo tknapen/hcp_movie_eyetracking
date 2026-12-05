@@ -64,6 +64,23 @@ tol 5 ms. Plan-derived, not tuned to this data. **Reflect:** any you want revisi
 *Added on restart (2026-08-20), from the July production phase — details in
 `stageB_production.md`:*
 
+## ★★19. Phase-2 CV narrowed to two in-scanner traces (2026-12-05) — PI decided
+The PI answered ★★18: *"None, we'll stay with GOOD. We can use the general correspondence
+with the offline data as a validation but we'll keep everything based on in-scanner data."*
+- No offline-precision cut, no trace D, no `offline_matched` pool; GOOD is the test pool.
+- Training traces: **A** (GOOD) vs **U** (all usable in-scanner runs). B and C are out.
+- The offline median validates (CV plan §5.1: r of labels, predictions and the decoded
+  group path with B), and never decides.
+- Grid: ≈ 45 fits, ≈ 20–40 GPU-h (was ≈ 59 / 30–60).
+
+**Reflect:**
+- My reading: "everything in-scanner" removes B and C as *training labels*, and keeps C's
+  in-scanner part as U. Correct?
+- GOOD itself is selected partly on r ≥ 0.5 with the offline C̄. I treat that as the offline
+  data validating the test gaze. OK, or should GOOD drop that criterion?
+- Tie-break: A (your round-2 "GOOD-only signal") if A and U are indistinguishable. OK?
+- Approve CV stage 1 (≈ 6–12 GPU-h)?
+
 ## ★★18. The offline experiment as a selection target: trace D and an offline-matched test pool (2026-12-05)
 Per the PI's fifth round (docs/stageB_groupmedian.md):
 - **The matched rule.** The usable in-scanner runs are cut on TRs kept until their

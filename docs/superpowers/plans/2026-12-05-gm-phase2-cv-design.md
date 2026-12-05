@@ -1,24 +1,25 @@
-# Group-Median Training, Phase 2: CV Design to Choose Between Three Training Traces
+# Group-Median Training, Phase 2: CV Design to Choose Between Two In-Scanner Training Traces
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** design + task plan, 2026-12-05. It **revises** `2026-12-04-gm-phase2-training.md` (the "old plan"); the old plan's trainer, scorer and orchestration are reused, and §9 lists what changes. Phase 2 still starts only after the PI signs off Phase 1.
+**Status:** design + task plan, 2026-12-05, **revised the same day after the PI's sixth round** (§0): everything is based on in-scanner data, and the offline data serve only as validation. It **revises** `2026-12-04-gm-phase2-training.md` (the "old plan"); the old plan's trainer, scorer and orchestration are reused, and §9 lists what changes. Phase 2 still starts only after the PI signs off Phase 1.
 
-**Goal:** Decide, with leakage-free paired cross-validation, which of three population-median gaze traces makes the best deepMReye training label. Every model is trained on a population median and tested on held-out subjects' **own** high-quality in-scanner gaze.
+**Goal:** Decide, with leakage-free paired cross-validation, which of two in-scanner population-median gaze traces (A: GOOD runs; U: every usable run) makes the better deepMReye training label. Every model is trained on a population median and tested on held-out subjects' **own** GOOD in-scanner gaze. The offline median is a validation reference only.
 
 **Architecture:**
-1. One frozen subject-level fold table is shared by every trace, seed and arm, so every comparison is paired on the same test runs.
-2. Fold-wise medians are built for the traces that contain in-scanner subjects (A and C). B is fold-invariant.
+1. One frozen subject-level fold table is shared by both traces, every seed and arm, so every comparison is paired on the same test runs.
+2. Both traces are rebuilt per fold without the fold's test subjects.
 3. The old plan's 0.5.0 trainer runs once per (trace × fold × seed × training-EPI arm).
 4. One scorer measures:
    - prediction vs own gaze;
    - against nulls: the median-as-prediction, pretrained deepMReye and production;
-   - residual (individual) decoding.
+   - residual (individual) decoding;
+   - **validation** against the offline median (B), which no model trains or selects on.
 
 **Tech Stack:** numpy, scipy, polars, matplotlib, pytest; the `deepmreye` pixi env (deepMReye 0.5.0, Keras 3); `just`.
 
 **Spec:**
-- The PI's requests of 2026-12-04, 2026-12-05 (twice) and 2026-12-05 (this one), verbatim in §0.
+- The PI's requests of 2026-12-04 and 2026-12-05 (four rounds), the decisive ones verbatim in §0.
 - `docs/stageB_groupmedian.md`.
 - The old plan's Appendix A (training recipe = Nau et al. 2025, arm A).
 
@@ -35,33 +36,37 @@ The traces are built by the same conservative pipeline and parameters as Phase 1
 
 ---
 
-## 0. The request
+## 0. The requests
+
+Fourth round (2026-12-05), which set up the comparison:
 
 > I thought it might be nice to create a third putative training set based on all possible valid traces, even combining in scanner and offline gaze samples for maximal median robustness. So for our training sweep we could use those main 3 versions of the training data. Perhaps you can already in parallel make a plan for the train/test CV splits we'll need to create to adjudicate between the different training traces? We'll need plenty of high quality single subject gaze traces in scanner to test on. So train on those population medians, test on single subject data with good gaze traces
 
-## 1. The three training traces
+Sixth round (2026-12-05), answering ★★18 (the offline-matched cut, trace D, the `offline_matched` test pool), which narrows it:
+
+> None, we'll stay with GOOD. We can use the general correspondence with the offline data as a validation but we'll keep everything based on in-scanner data.
+
+**What the sixth round changes:**
+- **No offline-precision cut**, no trace D, no `offline_matched` test pool. The titration (`just gm-titrate`) stays a Phase-1 diagnostic.
+- **Test pool: GOOD**, as before.
+- **Training labels: in-scanner only.** B (offline) and C (in-scanner + offline) leave the training grid. C's in-scanner part stays, as trace **U**.
+- **The offline median B becomes a validation reference** (§5.1). Nothing is trained, selected or tuned on it inside Phase 2.
+
+## 1. The two training traces, and the validation reference
 
 | Trace | Who enters the median (per movie, per TR nanmedian, ≥ `min_contrib`) | Fold-dependent? | Size per movie |
 |---|---|---|---|
-| **A — in-scanner GOOD** | In-scanner runs graded GOOD by Stage A, including the recovered 500 Hz / fitted-grid runs (`include_recovered: true`), that keep ≥ `contrib_min_tr_frac` of their TRs. | **Yes**: the fold's test subjects are removed. | 44–61 runs |
-| **B — offline** | Every offline-replication run that cleaned (left eye, desktop EyeLink). These are 21 other people. | **No**: nobody in it is ever an HCP test subject. | 19–21 runs |
-| **C — combined** | Every *usable* in-scanner run passing the contributor rule (no Stage-A tier selection), **plus** every offline run, pooled. | **Yes**: the fold's test subjects are removed. | 97–108 in-scanner before the 2026-12-05 re-clean (≈ 110–125 expected with the recovered runs) + 19–21 offline |
+| **A — in-scanner GOOD** | In-scanner runs graded GOOD by Stage A, including the recovered 500 Hz / fitted-grid runs (`include_recovered: true`), that keep ≥ `contrib_min_tr_frac` (0.25) of their TRs. This is the PI's round-2 choice ("signal from GOOD-only runs"). | **Yes**: the fold's test subjects are removed. | 44–59 runs |
+| **U — in-scanner usable** | Every *usable* in-scanner run that passes the same contributor rule, whatever its Stage-A tier: trace C without the offline runs. | **Yes**: the fold's test subjects are removed. | 119–132 runs |
+| *B — offline (validation only)* | Every offline-replication run that cleaned (left eye, desktop EyeLink): 21 other people. | No: nobody in it is ever an HCP test subject. | 19–21 runs |
 
-**Notes on C:**
-- **Coordinates.** Each run is centred per run (median) before pooling, so the two rigs share one centred dva frame.
-- **Scale.** The two rigs differ in screen scale: the HCP screen is 16° tall on a linear 48 px/deg model, and the offline rig uses its tangent model. `compare_gaze_references.py` reports the ratio of the two medians' spreads (`sd_ratio`). If it is not ≈ 1, C gets a sweep arm that rescales offline paths by that ratio before pooling: `combined_offline_scale: none | sd_match`. The default is `none`, so nothing is fitted to the data the model is tested on.
-- **Weighting.** The median weighs every run equally, so in C the in-scanner runs outnumber the offline ones about 5–6:1.
+**What the A–U comparison asks.** Is a label from fewer, selected runs (A) better or worse than one from 2.5× as many unselected runs (U)?
+- **U is the purely in-scanner label.** A's selection includes Stage A's r ≥ 0.5 with the offline C̄, so the offline data already enter A as a validation gate, while U uses no external reference at all.
+- **Expect a close race.** In Phase 1, A and the U-dominated C correlate 0.98–0.99. A GOOD run is predicted equally well by C-LOO and A-LOO (r 0.70–0.72).
 
-### 1.1 Proposed fourth trace D: in-scanner runs at the offline precision (PI decision)
+**Retired from the grid (sixth round):** B and C as training labels, the proposed trace D (≈ A with 158 more runs, r 0.99), and the `combined_offline_scale` arm, which only C needed.
 
-The PI (2026-12-05, after this plan was drafted): *"Lets also use the offline dataset as a selection target. The rationale being that we want to titrate the in scanner data selection such that it approximates the precision of a bespoke offline experiment."*
-
-- **Rule.** `just gm-titrate` (`scripts/titrate_offline_target.py`) cuts the usable in-scanner pool (C's in-scanner runs) on **TRs kept** until the kept runs' single-run reliability rho1, averaged over movies, reaches the offline runs' (0.412). The match is **TRs kept ≥ 0.615**, which keeps 70 % of the pool: 353 runs (82 / 82 / 95 / 94). The threshold is global, and the metric looks at no reference.
-- **What D is.** Its median correlates 0.99 with A and with C, and 0.88–0.91 with B. As a label it is A with 158 more runs. It contains 195 of the 197 GOOD runs in the pool.
-- **Fold-dependent:** yes, like A.
-- **In the grid:** D adds 5 fits at stage 1 (+25 %). Because D ≈ A ≈ C as labels, the recommendation is to **not** train on D, but to use the rule as a **test pool** (§2, `offline_matched`).
-
-
+## 2. The test pool
 
 **Rule (a test run).** All of the following hold:
 1. **Stage-A GOOD**, from `results/dashboard/run_table.csv`, or a GOOD tier in `data/generated/usability_table_recovered.tsv`.
@@ -90,23 +95,14 @@ A *test-eligible subject* has ≥ 1 test run.
 - **Before the re-clean the gate barely bit.** Among placed original GOOD runs, content_frac has a 5th percentile of 0.78 and a median of 0.94, so the gate removed none of the 142. The tighter 0.75 variant removes 1 run.
 - **Production-fair subset.** Of the 77 eligible subjects, 49 were in production's training cohort (`stageB_mm_syn/cohort.csv`, role `train`). **28 subjects / 73 runs were never trained on by production**, including its 8 held-out subjects. Only these give a fair comparison with production (baseline iii). The old plan also excludes `PROD_LEAKY_SUBJECTS` = {130518, 145834}.
 
-**The selection-bias caveat, and a sweep arm for it.**
-- **The bias.** Stage-A GOOD requires r ≥ 0.5 with the offline C̄ on both axes. That pre-selects test subjects whose gaze follows the shared, stimulus-driven path, and it favours median-trained models, especially B, which is C̄'s own people.
-- **Primary pool:** GOOD, because it is what the PI asked for: "single subject data with good gaze traces".
-- **Second pool, `test_pool: quality`:** the Stage-A *basic gates only* (no C̄ correlation), ∩ placed ∩ `content_frac` ≥ 0.5. That is ≈ 219 runs / 79 subjects before the content gate. It is scored for every model at no extra GPU cost: the predictions exist for every held-out run, so only the scorer changes.
+**GOOD is the test pool (PI, sixth round: "we'll stay with GOOD").** The decision rule (§7) uses only GOOD.
+
+**The selection-bias caveat, and a diagnostic for it.**
+- **The bias.** Stage-A GOOD requires r ≥ 0.5 with the offline C̄ on both axes. That pre-selects test subjects whose gaze follows the shared, stimulus-driven path, and it favours median-trained models in general. It treats A and U alike, so the paired A–U comparison is fair; the *absolute* scores are optimistic.
+- **Diagnostic pool, `quality`** (reported, not decisive): the Stage-A *basic gates only* (no C̄ correlation), ∩ placed ∩ `content_frac` ≥ 0.5, ≈ 219 runs / 79 subjects before the content gate. It costs no GPU time: the predictions exist for every held-out run, so only the scorer changes.
 - **Folds.** The folds are built over the union of both pools, so every subject of either pool is held out exactly once per seed.
 
-**Third pool (proposed), `test_pool: offline_matched`.**
-- **Rule.** Trace D's rule (§1.1: usable, TRs kept ≥ 0.615) ∩ placed v050 ∩ `content_frac` ≥ 0.5.
-- **Size.** 347 runs / 127 subjects (81 / 81 / 91 / 94), against GOOD's 193 / 76. 192 of the 193 GOOD test runs are in it.
-- **Bias.** It is selected without C̄ or any other reference, so it **removes the selection bias above**.
-- **Precision.** The precision of its runs equals that of an offline-experiment run, by construction (rho1 0.40–0.43 vs offline 0.39–0.47).
-- **Recommendation:** make it the **primary** pool, and keep GOOD as a secondary pool.
-- **Cost:**
-  - The folds must cover 127 subjects instead of ≈ 79.
-  - K = 5 gives ≈ 25 test subjects per fold, and each fold's training medians lose ≈ 14 % of the placed subjects instead of ≈ 8 %. Trace A's smallest fold median still keeps ≈ 35 contributors (each GOOD subject is held out once, as before), above `min_contrib` = 10.
-  - No GPU cost: only the scorer changes.
-- **The PI decides.**
+**Considered and declined (sixth round):** the `offline_matched` pool (usable, TRs kept ≥ 0.615; 347 runs / 127 subjects).
 
 ### 2.1 Count query (read-only; reproduces the table)
 
@@ -136,7 +132,7 @@ print(pool.group_by("movie").agg(pl.len(), pl.col("subject").n_unique()).sort("m
 | K | **5** | 77 eligible subjects → ≈ 15 test subjects (≈ 39 test runs) per fold, so every eligible subject is tested once per seed. Each fold's training set loses only ≈ 8 % of the 184 placed subjects. Trace A's smallest movie median (MOVIE4: 44 GOOD runs) keeps ≈ 35 contributors, well above `min_contrib` = 10. LOSO would cost 77 fits per trace. |
 | Stratification | The stratum is `encodings × n_test_runs` (as in the old plan's `assign_folds`). Then every fold is checked for ≥ 5 test runs **per movie**, ≥ 1 test run at **500 Hz**, ≥ 1 on a **fitted grid**, and ≥ 4 **production-fair** subjects. On failure, the next seed offset is tried, and the offset is recorded. | Every fold tests every movie and every acquisition type, so per-movie and per-rate scores come from all folds. |
 | Seeds | **2** (0, 1) for the main grid; a 3rd only if the decision is within noise (§7). | Training stochasticity (augmentation, batch order) and the fold draw both vary between seeds. |
-| Sharing | **One folds table for all three traces and both EPI arms.** | Paired comparison: the same test runs, the same held-out subjects, and the same training EPI. Only the label differs. |
+| Sharing | **One folds table for both traces and both EPI arms.** | Paired comparison: the same test runs, the same held-out subjects, and the same training EPI. Only the label differs. |
 | Never-tested subjects | `fold = -1`: no eligible gaze, or no eye tracking at all. They train in every fold. | Labels are population medians, so training needs no own gaze (§4). |
 
 **The folds file** `data/generated/gm_cv/folds.tsv` has one row per (seed, subject) and is written once, then frozen; the script refuses to overwrite it without `--force`.
@@ -165,11 +161,11 @@ The generator is **`scripts/build_gm_folds.py`** (`just gm-folds`), using `hcpet
 
 | Route | Rule |
 |---|---|
-| **Label** (A, C) | Fold k's median for every movie is recomputed **without any run of fold k's test subjects**, including their non-GOOD runs, which C would otherwise include. The builder asserts this: none of the fold's test subjects appears in the fold's contributor list. |
-| **Label** (B) | One median for all folds. Its people are never HCP test subjects. It is still written per fold (a copy), so the trainer's interface is uniform. |
+| **Label** (A, U) | Fold k's median for every movie is recomputed **without any run of fold k's test subjects**, including their non-GOOD runs, which U would otherwise include. The builder asserts this: none of the fold's test subjects appears in the fold's contributor list. |
+| **Validation reference** (B) | One offline median for all folds. Its people are never HCP test subjects. It is never a label, a selection criterion or a tuning target in Phase 2. |
 | **MRI** | Fold k trains on **no run of its test subjects**, in any movie. |
 | **Parameters** | The conservative parameters are fixed before Phase 2 (PI sign-off). No threshold is tuned on test scores, except through the pre-declared arms below. |
-| **Selection** | The GOOD tier uses C̄ (offline). It is a property of the test runs, not a model input, and the `quality` pool checks the bias (§2). |
+| **Selection** | The GOOD tier uses C̄ (offline). It is a property of the test runs, not a model input: this is where the offline data validate the test gaze. The `quality` pool shows the bias (§2). |
 
 **Training EPI.** The labels are population medians, so a training run needs only a placed box. Its subject needs no usable gaze of their own; that is the point of the recipe. The no-EyeLink subjects therefore train too.
 
@@ -192,17 +188,17 @@ Per test run, on movie-content TRs (primary) and all TRs (secondary), with ≥ `
 | `euc_own` | median Euclidean error (dva), centred | Primary (absolute) |
 | `null_med_T` | r(fold median of the **trained** trace T, own): the median itself used as the prediction | **Stimulus-only null.** deepMReye must beat it, because every subject watches the same movie. |
 | `gain_over_null` | `r_own − null_med_T` | What the MRI adds |
-| `null_best` | max over traces A/B/C of r(fold median, own) | Trace-agnostic null: the best any label could do without MRI |
+| `null_best` | max over traces A and U of r(fold median, own) | Trace-agnostic null: the best either label could do without MRI |
 | `resid_T` | r(pred − median_T, own − median_T), per axis then averaged | **Individual decoding** beyond the shared path |
-| `partial_all` | partial r(pred, own \| median_A, median_B, median_C) | Trace-agnostic version of `resid_T`, comparable across traces |
+| `partial_all` | partial r(pred, own \| median_A, median_U) | Trace-agnostic version of `resid_T`, comparable across traces |
 | `r_med_T` | r(pred, fold median_T) | Leakage-free analogue of Nau et al.'s in-sample metric |
 
 **Aggregation:**
 - **Per subject:** the Fisher-z mean of its test runs.
 - **Then per pool:** GOOD and quality, overall, by encoding, by movie, by rate (500 / 1000 Hz) and by grid (markers / fitted).
 
-**Paired comparisons between traces:**
-- **Test.** Over subjects (the same subjects in every trace), take each subject's mean over seeds, then run a Wilcoxon signed-rank test on the per-subject differences. Holm correction covers the 3 pairs A–B, A–C and B–C.
+**Paired comparison A vs U:**
+- **Test.** Over subjects (the same subjects in both traces), take each subject's mean over seeds, then run a Wilcoxon signed-rank test on the per-subject differences. With one pair there is no multiplicity correction.
 - **Effect sizes:** the median Δr with a subject-bootstrap 95 % CI (2000 resamples), and the matched-pairs rank-biserial correlation.
 
 **Baselines and ceilings, scored on the same test runs:**
@@ -213,11 +209,24 @@ Per test run, on movie-content TRs (primary) and all TRs (secondary), with ≥ `
    - **Median ceiling:** r(fold median, own), the same as `null_med_T`. A label-only model is bounded by it in the limit of perfect stimulus decoding.
    - **Test–retest ceiling:** the ~83 s validation montage is identical at the end of all four movies (`hcpet.segments`). For a subject with ≥ 2 test runs, r(own gaze on the montage in run i, in run j) bounds how reproducible an individual's own path is. A model cannot be expected to track idiosyncratic gaze beyond it.
 
+### 5.1 Validation against the offline experiment (PI, sixth round)
+
+The offline median B comes from 21 other people on a desktop EyeLink, so it is independent of every HCP subject, EPI and label. It validates; it never decides (§7).
+
+| Score | Definition | Reads as |
+|---|---|---|
+| `r_off_label_T` | r(fold median_T, B), per movie | How much of the in-scanner label is the shared viewing path that a bespoke experiment measures. Phase 1: A–B 0.87–0.93 per axis. |
+| `r_off_pred` | r(pred, B), per test run | A prediction should follow the offline path about as well as the run's own gaze does (Phase 1, a GOOD run vs B: median 0.64–0.68). |
+| `r_off_own` | r(own, B), per test run | The same for the run's own gaze: the reference for `r_off_pred`. |
+| `r_off_group` | r(nanmedian of all held-out predictions per movie and TR, B) | Population-level check: the decoded group path against the offline group path. |
+
+**Flags** (reported on the dashboard, not used to pick a trace): a trace whose `r_off_pred` falls clearly below `r_off_own` (paired median difference < −0.05) or whose `r_off_group` falls below its label's `r_off_label_T`.
+
 ## 6. Secondary splits
 
 | Split | Design | Why | Cost |
 |---|---|---|---|
-| **Held-out movie** | Folds × movie: train on 3 movies' EPI and labels (still minus the fold's test subjects), test the fold's subjects on the 4th movie. The validation montage TRs are **excluded from scoring**, because they occur in all 4 movies and so were seen in training. | Generalisation to unseen content: the precondition for rest-state decoding (the long-term goal). Traces may rank differently here: a median that fits one movie's idiosyncrasies may not transfer. | 4 fits per trace per fold-group; run with K=5 subject folds merged into one test set per movie, so 4 fits × 3 traces = 12 fits at seed 0 |
+| **Held-out movie** | Folds × movie: train on 3 movies' EPI and labels (still minus the fold's test subjects), test the fold's subjects on the 4th movie. The validation montage TRs are **excluded from scoring**, because they occur in all 4 movies and so were seen in training. | Generalisation to unseen content: the precondition for rest-state decoding (the long-term goal). Traces may rank differently here: a median that fits one movie's idiosyncrasies may not transfer. | 4 fits per trace per fold-group; run with K=5 subject folds merged into one test set per movie, so 4 fits × 2 traces = 8 fits at seed 0 |
 | **Encoding** | No separate training. Report every score by AP (MOVIE1/4) vs PA (MOVIE2/3). Production's AP/PA gap (held-out 0.815 vs 0.697) is the reference. | The phase-encoding direction changes the eyeball distortion. | 0 |
 | **Noise ceiling** | Split-half reliability of each trace (`compare_gaze_references.py` curves), and the per-subject test–retest on the validation montage (§5) | Tells how much room is left | 0 (CPU) |
 
@@ -229,17 +238,19 @@ Per test run, on movie-content TRs (primary) and all TRs (secondary), with ≥ `
 - **Prediction:** ≈ 40 test runs, a few minutes.
 - **Total:** ≈ **0.5–1 GPU-h per fit** with the T4 alone.
 
-**Re-labelling instead of rebuilding.** The npz holds both X and y, and only y differs between traces. Task 6 adds a label swap that rewrites y in a copy without re-normalising X, so the three traces share one build per fold. Its speed must be measured.
+**Re-labelling instead of rebuilding.** The npz holds both X and y, and only y differs between traces. Task 6 adds a label swap that rewrites y in a copy without re-normalising X, so the two traces share one build per fold. Its speed must be measured.
 
 | Stage | Grid | Fits | GPU-h (≈) |
 |---|---|---|---|
-| 0. Smoke | arm A, fold 0, 200 steps | 1 | 0.25 |
-| 1. Main | 3 traces × 5 folds × seed 0 × `epi_all`, + pretrained × 5 folds | 15 + 5 | 10–20 |
-| 2a. Seeds | the 3 traces × 5 folds × seed 1 | 15 | 8–15 |
-| 2b. EPI arm | best 2 traces × 5 folds × seed 0 × `epi_gazeok` | 10 | 3–8 (smaller sets) |
-| 2c. Held-out movie | 3 traces × 4 movies × seed 0 | 12 | 6–12 |
+| 0. Smoke | trace A, `sched_paper`, fold 0, 200 steps | 1 | 0.25 |
+| 1. Main | 2 traces (A, U) × 5 folds × seed 0 × `epi_all`, + pretrained × 5 folds (prediction only) | 10 + 5 | 6–12 |
+| 2a. Seeds | the 2 traces × 5 folds × seed 1 | 10 | 5–10 |
+| 2b. EPI arm | the 2 traces × 5 folds × seed 0 × `epi_gazeok` | 10 | 3–8 (smaller sets) |
+| 2c. Held-out movie | 2 traces × 4 movies × seed 0 | 8 | 4–8 |
 | 3. Release | the winner, all subjects (`foldall`) | 1 | 1–2 |
-| **Total** | | **≈ 59** | **≈ 30–60** (≈ 1.5–3 days on one T4) |
+| **Total** | | **≈ 45** | **≈ 20–40** (≈ 1–2 days on one T4) |
+
+With B and C out of the grid (sixth round), the total drops from ≈ 59 fits / 30–60 GPU-h.
 
 **Outputs** (none committed):
 
@@ -257,13 +268,14 @@ results/dashboard/dash_gm_cv.html
 
 **Decision rule** (pre-registered here, before any score is seen):
 1. **Primary:** per-subject `r_own` on content TRs, test pool GOOD, `epi_all`, averaged over seeds 0–1.
-2. **A trace wins** if it beats both others with Holm-corrected Wilcoxon p < 0.05 **and** a median Δr ≥ 0.02 (a CI that excludes 0). It must also not lose on `euc_own` or on the `quality` pool by more than 0.02.
+2. **A trace wins** if it beats the other with a paired Wilcoxon p < 0.05 **and** a median Δr ≥ 0.02 (a bootstrap CI that excludes 0). It must also not be worse on `euc_own` by more than 0.05 dva.
 3. **Otherwise, a tie.** The tie-breaks, in order:
    1. held-out-movie `r_own` (generalisation);
    2. `partial_all` (individual decoding);
-   3. simplicity of the release: **B** needs no in-scanner gaze and has no fold dependence, then C, then A.
-4. **Any trace must beat its own `null_med_T`** (paired, p < 0.05) to be useful at all. If none does, report it and stop before a release fit.
-5. The PI makes the final call. The rule above is the recommendation the dashboard prints.
+   3. **A**, the PI's round-2 choice ("signal from GOOD-only runs").
+4. **Any trace must beat its own `null_med_T`** (paired, p < 0.05) to be useful at all. If neither does, report it and stop before a release fit.
+5. **Reported, not decisive:** the `quality` pool (§2) and the offline validation flags (§5.1). A winner that raises an offline flag is reported as such to the PI.
+6. The PI makes the final call. The rule above is the recommendation the dashboard prints.
 
 ## 8. Tasks
 
@@ -273,7 +285,7 @@ The old plan's Tasks 1–3 (`gmeval`: `assign_folds`, scoring, `classify_runs`, 
 
 **Files:** modify `configs/qa.yaml`, `src/hcpet/config.py`, `tests/test_config.py`.
 
-**Interfaces:** produces `CvParams` (frozen, `extra="forbid"`) with the fields `k: int = 5`, `seeds: list[int] = [0, 1]`, `test_pools: list[Literal["good","quality"]]`, `traces: list[Literal["A","B","C"]]`, `epi_arms: list[Literal["all","gazeok"]]`, `min_test_runs_per_movie: int = 5`, `combined_offline_scale: Literal["none","sd_match"] = "none"`, and `load_cv_config()` (strict, like `load_conservative_config`).
+**Interfaces:** produces `CvParams` (frozen, `extra="forbid"`) with the fields `k: int = 5`, `seeds: list[int] = [0, 1]`, `test_pools: list[Literal["good","quality"]]`, `traces: list[Literal["A","U"]] = ["A", "U"]`, `epi_arms: list[Literal["all","gazeok"]]`, `min_test_runs_per_movie: int = 5`, `validation_reference: Path` (the offline median directory, `gm_offline/reference/median`), and `load_cv_config()` (strict, like `load_conservative_config`).
 
 - [ ] Write the failing test: `load_cv_config()` matches the yaml; an unknown key raises.
 - [ ] Implement the `cv:` block and the model; run `uv run pytest tests/test_config.py -q`.
@@ -305,17 +317,16 @@ The old plan's Tasks 1–3 (`gmeval`: `assign_folds`, scoring, `classify_runs`, 
 
 - [ ] Write the script, run it, and paste the per-fold table into `docs/stageB_groupmedian.md`.
 
-### Task 4: Fold-wise medians for traces A, B and C (`scripts/build_gm_cv_medians.py`)
+### Task 4: Fold-wise medians for traces A and U (`scripts/build_gm_cv_medians.py`)
 
 **Interfaces:**
 - **Reuses** `hcpet.conservative.group_median_path`, `center_run`, `replicate_label` and `classify_truth` (with `recovered_good`).
-- **Contributors** come from `gm/reference/runs.tsv` (A: `contributor` under `truth_pool=good`; C: under `truth_pool=usable`) and from `gm_offline/reference/runs.tsv` (B and C).
+- **Contributors** come from `gm/reference/runs.tsv` (A: `contributor` under `truth_pool=good`; U: under `truth_pool=usable`). No offline run enters a label.
 - **Writes** the §7 `medians/`, `labels/`, `fold_support.tsv` and `contributors.tsv`.
 
 **Steps:**
-- [ ] **Pure helper** `fold_median(stack, subjects, exclude, *, min_contrib)` in `hcpet.gmcompare`. Test: excluded subjects never contribute, and B's output is identical across folds.
-- [ ] **Leakage assertion** in the script: `contributors ∩ fold test subjects = ∅` for A and C.
-- [ ] **`sd_match` option for C**, gated by `cv.combined_offline_scale`.
+- [ ] **Pure helper** `fold_median(stack, subjects, exclude, *, min_contrib)` in `hcpet.gmcompare`. Test: excluded subjects never contribute, and excluding nobody reproduces the Phase-1 median.
+- [ ] **Leakage assertion** in the script: `contributors ∩ fold test subjects = ∅` for A and U.
 - [ ] **Support check:** fail loudly if any trace × fold × movie labels fewer than 90 % of TRs.
 - [ ] Commit.
 
@@ -328,7 +339,7 @@ The old plan's Tasks 1–3 (`gmeval`: `assign_folds`, scoring, `classify_runs`, 
 ### Task 6: Trainer changes (`scripts/stageB_gm_train.py`, old Task 5)
 
 **Steps:**
-- [ ] Add `--trace {A,B,C}`, `--seed`, `--epi {all,gazeok}`. The output directory becomes `stageB_gm/<trace>_<epi>_<arm>/seed<s>/fold<k>/`, and `keras.utils.set_random_seed(seed)` is called.
+- [ ] Add `--trace {A,U}`, `--seed`, `--epi {all,gazeok}`. The output directory becomes `stageB_gm/<trace>_<epi>_<arm>/seed<s>/fold<k>/`, and `keras.utils.set_random_seed(seed)` is called.
 - [ ] **Label swap:** `relabel_npz(src, dst, label)` copies a built npz with new labels. Measure it against a rebuild on 10 runs. If it is ≥ 3× faster, build X once per (seed, fold, epi) and relabel per trace.
 - [ ] Extend the fingerprint in `TRAIN.done` with trace, seed and epi.
 
@@ -338,7 +349,8 @@ The old plan's Tasks 1–3 (`gmeval`: `assign_folds`, scoring, `classify_runs`, 
 - [ ] **New metrics:** `null_med_T`, `null_best`, `gain_over_null`, `resid_T` and `partial_all` (§5), added to `gmeval.score_run` with synthetic tests:
   - `resid_T = 0` when pred = median;
   - `partial_all` is invariant to which trace trained the model.
-- [ ] **Per-subject aggregation** (Fisher z), both pools, and the paired Wilcoxon + bootstrap + rank-biserial for every trace pair.
+- [ ] **Offline validation** (§5.1): `r_off_label_T`, `r_off_pred`, `r_off_own`, `r_off_group` against the Phase-1 offline median (`cv.validation_reference`), and the two flags. Test: a prediction equal to B gives `r_off_pred = 1`.
+- [ ] **Per-subject aggregation** (Fisher z), GOOD and `quality`, and the paired Wilcoxon + bootstrap + rank-biserial for A vs U.
 - [ ] **Test–retest ceiling** on the validation montage (`ceilings.tsv`).
 - [ ] **Production** only on `prod_fair`.
 
@@ -350,7 +362,8 @@ The old plan's Tasks 1–3 (`gmeval`: `assign_folds`, scoring, `classify_runs`, 
   - paired-difference plots (`plot_paired_scores`);
   - scores by movie, encoding and rate;
   - the held-out-movie panel;
-  - ceilings.
+  - ceilings;
+  - the offline validation panel (§5.1).
 - [ ] **Verdict** line from the §7 rule.
 - [ ] **Links:** link the dashboard from the status site and the Phase-1 dashboards artifact.
 
@@ -364,17 +377,19 @@ The old plan's Tasks 1–3 (`gmeval`: `assign_folds`, scoring, `classify_runs`, 
 
 | Old plan | Now |
 |---|---|
-| One label: the GOOD median (trace A), with arms = training schedules (A = paper, B = production schedule). | **Three traces** (A/B/C) × the paper schedule. The old plan's "arm A/B" (schedule) is renamed `sched_paper` / `sched_prod`; `sched_prod` stays conditional, as before. |
-| Test-eligible = ground truth ∩ placed ∩ content ≥ 0.5 (≈ 58 GOOD subjects). | The same rule, but GOOD now includes the **55 recovered** runs: ≈ 77 subjects / ≈ 195 runs. There is also a second, unselected `quality` pool. |
+| One label: the GOOD median (trace A), with arms = training schedules (A = paper, B = production schedule). | **Two in-scanner traces** (A = GOOD, U = usable) × the paper schedule; the offline median is validation only (sixth round). The old plan's "arm A/B" (schedule) is renamed `sched_paper` / `sched_prod`; `sched_prod` stays conditional, as before. |
+| Test-eligible = ground truth ∩ placed ∩ content ≥ 0.5 (≈ 58 GOOD subjects). | The same rule, but GOOD now includes the **55 recovered** runs: ≈ 77 subjects / ≈ 195 runs. GOOD decides; the unselected `quality` pool is reported. |
 | Placed count "≈ 704" (0.3 arm). | v050 arm: **699 placed of 725**, 184 subjects (measured 2026-12-05). |
 | `folds.csv`, one seed. | `gm_cv/folds.tsv`, 2 seeds, checks per movie, 500 Hz and fitted grid; shared by all traces. |
-| Nulls: pretrained, production. | Plus **median-as-prediction** per trace and best-of-three, the residual / partial decoding scores, and the validation-montage test–retest ceiling. |
+| Nulls: pretrained, production. | Plus **median-as-prediction** per trace and best-of-two, the residual / partial decoding scores, the validation-montage test–retest ceiling, and the **offline validation** scores (§5.1). |
 | Release gate vs production per encoding. | Unchanged, applied to the winning trace. |
 
 ## Self-review
 
 - **Spec coverage:**
-  - the three traces: §1;
+  - the two in-scanner traces, and the sixth round's "keep everything based on in-scanner data": §1, §4 (no offline run in any label or selection inside Phase 2);
+  - "we'll stay with GOOD": §2, §7 (GOOD alone decides);
+  - "the general correspondence with the offline data as a validation": §5.1, §7 point 5;
   - "plenty of high quality single subject gaze traces in scanner to test on": §2, ≈ 195 runs / 77 subjects, vs 142 / 56 before the 500 Hz recovery;
   - "train on population medians, test on single subject data": §4 and §5;
   - adjudication: §5 and §7.
