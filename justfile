@@ -133,6 +133,10 @@ gm-combined *args="":
 gm-quality jobs="12":
     uv run python scripts/build_quality_report.py --jobs {{jobs}}
 
+# In-scanner selection titrated to the offline experiment's precision (trace D) -> dash_gm_titrate.html
+gm-titrate:
+    uv run python scripts/titrate_offline_target.py
+
 # Everything Phase 1 on one page (quality, traces A/B/C, sweep, CV design) -> dash_gm_report.html
 gm-report:
     uv run python scripts/build_gm_report.py

@@ -94,6 +94,16 @@ How each is implemented:
 | A **data-quality report** on the in-scanner `.asc` data, drift included. | `just gm-quality` (`scripts/build_quality_report.py`, `hcpet.gazequality`, `hcpet.io.calibration_info`) → `gm/quality/runs_quality.tsv`, `dash_gm_quality.html`. |
 | **Integrate** it with the group-median analysis, with detailed figures. | `just gm-report` (`scripts/build_gm_report.py`) → `dash_gm_report.html`: one page, contents sidebar; quality, traces A / B / C, the comparison, the sweep and the CV design. |
 
+## The PI's request (2026-12-05, fifth round)
+
+> Lets also use the offline dataset as a selection target. The rationale being that we
+> want to titrate the in scanner data selection such that it approximates the precision of
+> a bespoke offline experiment
+
+| Request | Implementation |
+|---|---|
+| The **offline dataset as a selection target**: titrate the in-scanner selection to the offline experiment's precision. | `just gm-titrate` (`scripts/titrate_offline_target.py`, `hcpet.gmtitrate`) → `data/generated/gm_titrate/`, `dash_gm_titrate.html` (part 5 of `dash_gm_report.html`). The matched selection becomes **trace D** and a candidate **CV test pool** (`offline_matched`, CV plan §1.1 and §2). |
+
 ## The cleaner (Phase 1)
 
 `src/hcpet/conservative.py` (pure), `hcpet.eyelink.load_run_samples` /
@@ -155,6 +165,7 @@ just gm-offline 16        # trace B: the offline replication -> data/generated/g
 just gm-combined          # trace C: usable in-scanner + offline -> data/generated/gm_combined/
 just gm-compare           # A vs B vs C -> data/generated/gm_compare/, dash_gm_compare.html
 just gm-quality 12        # data quality -> data/generated/gm/quality/, dash_gm_quality.html
+just gm-titrate           # trace D: in-scanner selection at the offline precision -> gm_titrate/
 just gm-report            # everything on one page -> dash_gm_report.html
 # another baseline, e.g. after the PI picks a setting:
 just gm-clean 24 --set dmz_ms=250 --out data/generated/gm_dmz250
@@ -347,6 +358,77 @@ medians over runs):
 
 Report: `dash_gm_report.html` integrates all of the above with the sweep and the CV
 design.
+
+## Phase 1 results: the offline experiment as a selection target (2026-12-05)
+
+**Method:**
+- **Precision.** A pool's precision per run is rho1, the single-run reliability: the
+  Spearman-Brown fit through the split-half curve of its medians, on content TRs, as in
+  `dash_gm_compare`.
+- **Target.** The offline pool's rho1: 0.396 / 0.466 / 0.391 / 0.395, jackknife SE
+  0.018–0.024, mean 0.412.
+- **Pool.** Every usable in-scanner run that C uses (504 runs), whatever its Stage-A tier.
+  GOOD is not a starting point, because it was selected on r with the offline C̄.
+- **Rules.** Each cuts the pool at one global threshold on a metric that looks at no
+  reference:
+  - TRs kept;
+  - jitter (TR-to-TR change of the run minus the in-scanner leave-one-out median);
+  - edge loss;
+  - a composite of TRs kept and jitter.
+- **Match.** The loosest threshold at which the kept runs' rho1, averaged over movies,
+  reaches the offline target.
+- **A second yardstick, per run.** r_cross is r with the *other* dataset's median,
+  disattenuated by that median's reliability.
+
+**Results:**
+
+| Fraction kept (TRs kept ≥) | Runs | rho1 (mean of 4 movies) | r_cross median | r_cross 10th pct |
+|---|---|---|---|---|
+| all usable (0.25) | 504 | 0.365 | 0.653 | 0.503 |
+| 0.85 (0.48) | 428 | 0.400 | 0.658 | 0.544 |
+| **0.70 (0.615): the match** | **353** | **0.419** | 0.665 | 0.553 |
+| 0.55 (0.72) | 277 | 0.444 | 0.674 | 0.586 |
+| 0.40 (0.80) | 202 | 0.464 | 0.680 | 0.596 |
+| Stage-A GOOD (in the pool) | 197 | 0.47 | 0.69 | — |
+| **offline** | 82 | **0.412** | **0.648** | **0.575** |
+
+- **Three answers, by yardstick.** How far to tighten depends on what "the precision of
+  an offline experiment" means:
+  - **A typical run** (median r_cross): no cut is needed. A median usable in-scanner run
+    agrees with the offline median as well as a median offline run agrees with the
+    in-scanner median (0.653 vs 0.648).
+  - **The pool's single-run reliability** (rho1, the primary): keep the top **70 %**,
+    **TRs kept ≥ 0.615**. Because the offline target has an SE of ≈ 0.01 on the mean,
+    the match lies anywhere between keep 85 % and 60 % (TRs kept ≥ 0.48 to 0.68).
+  - **The bad runs** (10th percentile of r_cross): the offline rig has few bad runs.
+    Matching its 10th percentile (0.575) takes the top **55 %** (TRs kept ≥ 0.72,
+    277 runs).
+- **Choice of rule.** TRs kept is the primary rule, fixed beforehand.
+  - Edge loss matches at the same 70 %.
+  - Jitter matches at 65 %.
+  - The composite matches at 75 % (378 runs): slightly more runs at the same rho1, at the
+    cost of a reference (the in-scanner LOO median) in the selection metric.
+- **MOVIE2 is the exception.** Its offline rho1 (0.466) is high, and on its own it would
+  need TRs kept ≥ 0.78 (45 %). At the global threshold its rho1 is 0.419, at the edge of
+  the offline value's 95 % interval. The other movies match already at 90 % (MOVIE1, 3)
+  or 70 % (MOVIE4).
+- **Trace D = the matched selection** (TRs kept ≥ 0.615): 82 / 82 / 95 / 94 runs.
+  - It contains 195 of the 197 GOOD runs in the pool, plus 158 runs Stage A did not grade
+    GOOD.
+  - Its rho1 is 0.40–0.43, against GOOD's 0.45–0.49 and offline's 0.39–0.47.
+  - Its median has split-half reliability 0.98–0.99. r with A is 0.99, with C 0.99, and
+    with B 0.88–0.91.
+  - **As a label, D is A** with more runs. Just 18–23 D runs give a median as reliable as
+    the offline one from all its 19–21 runs.
+- **As a test pool**, the rule (∩ placed v050 box ∩ content_frac ≥ 0.5) gives **347 runs /
+  127 subjects**, against GOOD's 193 / 76; 192 of the GOOD test runs are in it.
+  - It is selected without C̄, so it removes the selection bias the CV plan flags.
+  - Proposed as the primary test pool (CV plan §2, `offline_matched`). The PI decides.
+- **Caveat.** rho1 counts as noise everything a run does not share with its pool. That
+  includes real differences between viewers, not only measurement noise. The offline
+  population (other people, another screen and room) may differ in such idiosyncrasy, so
+  "offline precision" is a practical target, not a pure noise level. The repeated
+  validation clip could separate the two (test–retest within a subject).
 
 ## Phase 2
 

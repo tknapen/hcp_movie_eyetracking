@@ -52,7 +52,16 @@ The traces are built by the same conservative pipeline and parameters as Phase 1
 - **Scale.** The two rigs differ in screen scale: the HCP screen is 16° tall on a linear 48 px/deg model, and the offline rig uses its tangent model. `compare_gaze_references.py` reports the ratio of the two medians' spreads (`sd_ratio`). If it is not ≈ 1, C gets a sweep arm that rescales offline paths by that ratio before pooling: `combined_offline_scale: none | sd_match`. The default is `none`, so nothing is fitted to the data the model is tested on.
 - **Weighting.** The median weighs every run equally, so in C the in-scanner runs outnumber the offline ones about 5–6:1.
 
-## 2. The test pool: high-quality single-subject in-scanner gaze
+### 1.1 Proposed fourth trace D: in-scanner runs at the offline precision (PI decision)
+
+The PI (2026-12-05, after this plan was drafted): *"Lets also use the offline dataset as a selection target. The rationale being that we want to titrate the in scanner data selection such that it approximates the precision of a bespoke offline experiment."*
+
+- **Rule.** `just gm-titrate` (`scripts/titrate_offline_target.py`) cuts the usable in-scanner pool (C's in-scanner runs) on **TRs kept** until the kept runs' single-run reliability rho1, averaged over movies, reaches the offline runs' (0.412). The match is **TRs kept ≥ 0.615**, which keeps 70 % of the pool: 353 runs (82 / 82 / 95 / 94). The threshold is global, and the metric looks at no reference.
+- **What D is.** Its median correlates 0.99 with A and with C, and 0.88–0.91 with B. As a label it is A with 158 more runs. It contains 195 of the 197 GOOD runs in the pool.
+- **Fold-dependent:** yes, like A.
+- **In the grid:** D adds 5 fits at stage 1 (+25 %). Because D ≈ A ≈ C as labels, the recommendation is to **not** train on D, but to use the rule as a **test pool** (§2, `offline_matched`).
+
+
 
 **Rule (a test run).** All of the following hold:
 1. **Stage-A GOOD**, from `results/dashboard/run_table.csv`, or a GOOD tier in `data/generated/usability_table_recovered.tsv`.
@@ -86,6 +95,18 @@ A *test-eligible subject* has ≥ 1 test run.
 - **Primary pool:** GOOD, because it is what the PI asked for: "single subject data with good gaze traces".
 - **Second pool, `test_pool: quality`:** the Stage-A *basic gates only* (no C̄ correlation), ∩ placed ∩ `content_frac` ≥ 0.5. That is ≈ 219 runs / 79 subjects before the content gate. It is scored for every model at no extra GPU cost: the predictions exist for every held-out run, so only the scorer changes.
 - **Folds.** The folds are built over the union of both pools, so every subject of either pool is held out exactly once per seed.
+
+**Third pool (proposed), `test_pool: offline_matched`.**
+- **Rule.** Trace D's rule (§1.1: usable, TRs kept ≥ 0.615) ∩ placed v050 ∩ `content_frac` ≥ 0.5.
+- **Size.** 347 runs / 127 subjects (81 / 81 / 91 / 94), against GOOD's 193 / 76. 192 of the 193 GOOD test runs are in it.
+- **Bias.** It is selected without C̄ or any other reference, so it **removes the selection bias above**.
+- **Precision.** The precision of its runs equals that of an offline-experiment run, by construction (rho1 0.40–0.43 vs offline 0.39–0.47).
+- **Recommendation:** make it the **primary** pool, and keep GOOD as a secondary pool.
+- **Cost:**
+  - The folds must cover 127 subjects instead of ≈ 79.
+  - K = 5 gives ≈ 25 test subjects per fold, and each fold's training medians lose ≈ 14 % of the placed subjects instead of ≈ 8 %. Trace A's smallest fold median still keeps ≈ 35 contributors (each GOOD subject is held out once, as before), above `min_contrib` = 10.
+  - No GPU cost: only the scorer changes.
+- **The PI decides.**
 
 ### 2.1 Count query (read-only; reproduces the table)
 

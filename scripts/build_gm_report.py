@@ -10,6 +10,7 @@ sidebar, and puts an at-a-glance summary of the three putative training traces o
   C  combined median             build_combined_reference.py
      the three compared          compare_gaze_references.py      dash_gm_compare.html
      data quality                build_quality_report.py         dash_gm_quality.html
+     D  offline-matched selection  titrate_offline_target.py     dash_gm_titrate.html
      parameter sweep             report_sweep.py                 dash_gm_sweep.html
      Phase-2 CV design           docs/superpowers/plans/2026-12-05-gm-phase2-cv-design.md
 
@@ -23,6 +24,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import html
+import json
 import re
 import sys
 from pathlib import Path
@@ -71,8 +73,16 @@ PARTS = [
         "individual best, and where in the movie they part.",
     ),
     (
+        "titrate",
+        "5. Trace D: in-scanner runs selected to match the offline precision",
+        "dash_gm_titrate.html",
+        "The offline experiment as a selection target (PI, 2026-12-05): the usable in-scanner "
+        "runs are cut on a reference-free quality metric until the kept runs are as precise, "
+        "per run, as the offline ones. The matched set is trace D and a candidate CV test pool.",
+    ),
+    (
         "sweep",
-        "5. Which cleaning settings work best (parameter sweep)",
+        "6. Which cleaning settings work best (parameter sweep)",
         "dash_gm_sweep.html",
         "Trace A rebuilt under every cleaning / pooling setting, one parameter at a time.",
     ),
@@ -151,6 +161,7 @@ def glance() -> str:
     a = read_tsv(GEN / "gm" / "reference" / "checks.tsv")
     b = read_tsv(GEN / "gm_offline" / "reference" / "checks.tsv")
     c = read_tsv(GEN / "gm_combined" / "reference" / "checks.tsv")
+    dchk = read_tsv(GEN / "gm_titrate" / "reference" / "checks.tsv")
     cmp_ = read_tsv(GEN / "gm_compare" / "compare.tsv")
     q = read_tsv(GEN / "gm" / "quality" / "summary.tsv")
     qa = read_tsv(GEN / "gm" / "conservative_qa.tsv")
@@ -161,6 +172,7 @@ def glance() -> str:
             ("A in-scanner GOOD", a, "n_contrib_runs"),
             ("B offline", b, "n_contrib_runs"),
             ("C combined", c, None),
+            *((("D offline-matched in-scanner", dchk, "n_D"),) if dchk is not None else ()),
         ):
             for r in d.iter_rows(named=True):
                 n = r[ncol] if ncol else r["n_hcp"] + r["n_offline"]
@@ -173,15 +185,17 @@ def glance() -> str:
                         "split-half r x": r["split_half_x"],
                         "split-half r y": r["split_half_y"],
                         "LOO r (median)": r["loo_r_median"],
-                        "r with C-bar x": r["r_cbar_x"],
-                        "r with C-bar y": r["r_cbar_y"],
+                        "r with C-bar x": r.get("r_cbar_x"),
+                        "r with C-bar y": r.get("r_cbar_y"),
                     }
                 )
         t = pl.DataFrame(rows)
-        out.append("<h3 id='glance-traces'>The three putative training traces</h3>")
+        out.append("<h3 id='glance-traces'>The putative training traces</h3>")
         out.append(
             "<p><b>A</b>: in-scanner GOOD-tier runs. <b>B</b>: the offline replication. "
-            "<b>C</b>: every usable in-scanner run (any tier) plus every offline run. One "
+            "<b>C</b>: every usable in-scanner run (any tier) plus every offline run. "
+            "<b>D</b>: the usable in-scanner runs that keep enough TRs to be as precise, per "
+            "run, as the offline ones (part 5). One "
             "cleaning for all (see the parameters under part 2). Split-half r: the median of "
             "half the contributors vs the other half (reliability of the label itself). LOO "
             "r: a contributor vs the median of all others. r with C-bar is NOT independent "
@@ -223,6 +237,16 @@ def glance() -> str:
                 (
                     f"{int(qa['usable'].fill_null(False).sum())} / {qa.height}",
                     "in-scanner runs usable after the clock / marker gates",
+                )
+            )
+        dp = GEN / "gm_titrate" / "reference" / "params.json"
+        if dchk is not None and dp.is_file():
+            thr = json.loads(dp.read_text())["threshold"]
+            cards.append(
+                (
+                    f"{int(dchk['n_D'].sum())} vs {int(dchk['n_good'].sum())}",
+                    f"in-scanner runs at the offline precision (TRs kept >= {thr:.2f}, trace D) "
+                    "vs Stage-A GOOD",
                 )
             )
         out.append("<div class='key'>")

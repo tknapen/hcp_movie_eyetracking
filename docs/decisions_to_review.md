@@ -64,6 +64,27 @@ tol 5 ms. Plan-derived, not tuned to this data. **Reflect:** any you want revisi
 *Added on restart (2026-08-20), from the July production phase — details in
 `stageB_production.md`:*
 
+## ★★18. The offline experiment as a selection target: trace D and an offline-matched test pool (2026-12-05)
+Per the PI's fifth round (docs/stageB_groupmedian.md):
+- **The matched rule.** The usable in-scanner runs are cut on TRs kept until their
+  single-run reliability (rho1) matches the offline runs': **TRs kept ≥ 0.615** keeps 70 %
+  (353 runs; rho1 0.419 vs offline 0.412).
+  - Given the target's SE, the cut lies anywhere from TRs kept ≥ 0.48 to ≥ 0.68.
+  - Matching the offline experiment's *bad* runs (10th percentile) needs ≥ 0.72
+    (277 runs).
+  - A *typical* in-scanner run already matches an offline run without any cut.
+- **Trace D.** The matched runs' median is A with 158 more runs (r 0.99 with A and C).
+  The recommendation is not to train on it.
+- **Test pool `offline_matched`.** The rule as a test pool: 347 runs / 127 subjects
+  against GOOD's 193 / 76. It is selected without C̄, so it carries no reference bias.
+  Proposed as the primary CV test pool.
+
+**Reflect:**
+- Which notion of offline precision: the rho1 match (0.615), the bad-run match (0.72), or
+  the typical run (no cut)?
+- Should `offline_matched` replace GOOD as the primary test pool?
+- Is D a training arm, or is it dropped as ≈ A?
+
 ## ★★17. Three putative training traces, a data-quality report, a Phase-2 CV design (2026-12-05)
 Per the PI's fourth round (docs/stageB_groupmedian.md):
 - **Trace C:** the median of every usable in-scanner run (any tier) plus every offline run,
