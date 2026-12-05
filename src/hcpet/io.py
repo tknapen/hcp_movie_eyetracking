@@ -118,6 +118,64 @@ def strip_htarget(src: Path, dst: Path) -> Path:
     return Path(dst)
 
 
+_CAL_RESULT_RE = re.compile(r"^MSG\s+(\d+)\s+!CAL CALIBRATION (\S+) \S+ \S+\s+(\S+)")
+_CAL_NUM_RES = {
+    "resolution": re.compile(r"Resolution \(upd\) at screen center: X=([\d.]+), Y=([\d.]+)"),
+    "gain_change": re.compile(r"Gain Change Proportion: X: ([\d.]+) Y: ([\d.]+)"),
+    "cross_gain": re.compile(r"Cross-Gain Ratios: X=([\d.]+), Y=([\d.]+)"),
+}
+_GAIN_RATIO_RE = re.compile(r"Gain Ratio \(Gy/Gx\) = ([\d.]+)")
+_TRIAL1_RE = re.compile(r"^MSG\s+(\d+)\s+TRIALID 1\s*$")
+
+
+def calibration_info(path: Path) -> dict[str, float | int | str | None]:
+    """The EyeLink calibration record in an ``.asc`` header, up to ``TRIALID 1``.
+
+    HCP files hold no validation (no accuracy in degrees); what they do hold per
+    calibration is its type (``HV5``), EyeLink's verdict (``GOOD``/``FAIR``/``POOR``) and
+    the fit diagnostics. Returns, for the LAST calibration before ``TRIALID 1``:
+    ``n_calibrations``, ``cal_type``, ``cal_result``, ``resolution_x/y`` (upd at the
+    screen centre), ``gain_change_x/y``, ``cross_gain_x/y``, ``gain_ratio_yx``, and
+    ``cal_to_trial1_s`` (seconds from that calibration to ``TRIALID 1``). Absent values
+    are ``None``.
+    """
+    out: dict[str, float | int | str | None] = {
+        "n_calibrations": 0,
+        "cal_type": None,
+        "cal_result": None,
+        "resolution_x": None,
+        "resolution_y": None,
+        "gain_change_x": None,
+        "gain_change_y": None,
+        "cross_gain_x": None,
+        "cross_gain_y": None,
+        "gain_ratio_yx": None,
+        "cal_to_trial1_s": None,
+    }
+    cal_t: float | None = None
+    with Path(path).open("r", errors="replace") as fh:
+        for line in fh:
+            if not line.startswith("MSG"):
+                continue
+            if (m := _TRIAL1_RE.match(line)) is not None:
+                if cal_t is not None:
+                    out["cal_to_trial1_s"] = (float(m.group(1)) - cal_t) / 1000.0
+                break
+            if "!CAL" not in line:
+                continue
+            if (m := _CAL_RESULT_RE.match(line)) is not None:
+                out["n_calibrations"] = int(out["n_calibrations"] or 0) + 1
+                cal_t = float(m.group(1))
+                out["cal_type"], out["cal_result"] = m.group(2), m.group(3)
+                continue
+            for key, rx in _CAL_NUM_RES.items():
+                if (m := rx.search(line)) is not None:
+                    out[f"{key}_x"], out[f"{key}_y"] = float(m.group(1)), float(m.group(2))
+            if (m := _GAIN_RATIO_RE.search(line)) is not None:
+                out["gain_ratio_yx"] = float(m.group(1))
+    return out
+
+
 def edf_to_asc(edf_path: Path, asc_path: Path, *, flags: tuple[str, ...] = ("-y",)) -> Path:
     """Convert an EyeLink ``.edf`` to ``.asc`` via the SR Research ``edf2asc`` tool.
 

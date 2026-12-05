@@ -125,6 +125,18 @@ gm-offline jobs="16":
 gm-compare *args="":
     uv run python scripts/compare_gaze_references.py {{args}}
 
+# Trace C: every usable in-scanner run + every offline run -> data/generated/gm_combined
+gm-combined *args="":
+    uv run python scripts/build_combined_reference.py {{args}}
+
+# In-scanner data-quality report (drift, loss, calibration, noise) -> dash_gm_quality.html
+gm-quality jobs="12":
+    uv run python scripts/build_quality_report.py --jobs {{jobs}}
+
+# Everything Phase 1 on one page (quality, traces A/B/C, sweep, CV design) -> dash_gm_report.html
+gm-report:
+    uv run python scripts/build_gm_report.py
+
 # Clean every run under every setting of configs/gm_sweep.yaml (CPU, ~20 min one-at-a-time)
 gm-sweep jobs="16" *args="":
     uv run python scripts/sweep_conservative.py --jobs {{jobs}} {{args}}

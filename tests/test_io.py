@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from hcpet.io import detect_asc_header, read_asc
+from hcpet.io import calibration_info, detect_asc_header, read_asc
 
 _HCP_MONOCULAR = """\
 ** CONVERTED FROM something.edf
@@ -116,3 +116,40 @@ def test_read_asc_htarget_drops_head_target_columns(tmp_path):
     assert s.filter(s["time_ms"] == 1100)["tr"].item() == "1"
     blinks = rec.events.filter(rec.events["name"] == "blink_eyelink")
     assert blinks.select("onset", "offset").rows() == [(1200, 1248)]
+
+
+_CAL_BLOCK = """\
+MSG\t11867561 !CAL Calibration points:
+MSG\t11867562 !CAL Resolution (upd) at screen center: X=1.9, Y=0.9
+MSG\t11867562 !CAL Gain Change Proportion: X: 0.452 Y: 0.114
+MSG\t11867562 !CAL Gain Ratio (Gy/Gx) = 2.061
+MSG\t11867562 !CAL Cross-Gain Ratios: X=0.380, Y=0.197
+MSG\t11867565 !CAL CALIBRATION HV5 L LEFT    GOOD
+MSG\t11867600 !CAL Resolution (upd) at screen center: X=2.0, Y=1.0
+MSG\t11868565 !CAL CALIBRATION HV5 L LEFT    FAIR
+START\t11869645 \tLEFT\tSAMPLES\tEVENTS
+MSG\t11963565 TRIALID 1
+MSG\t11999999 !CAL CALIBRATION HV9 L LEFT    POOR
+"""
+
+
+def test_calibration_info_reads_the_last_calibration_before_trialid_1(tmp_path):
+    p = tmp_path / "cal.asc"
+    p.write_text(_CAL_BLOCK)
+    c = calibration_info(p)
+    assert c["n_calibrations"] == 2
+    assert (c["cal_type"], c["cal_result"]) == ("HV5", "FAIR")
+    assert (c["resolution_x"], c["resolution_y"]) == (2.0, 1.0)
+    assert (c["gain_change_x"], c["gain_change_y"]) == (0.452, 0.114)
+    assert (c["cross_gain_x"], c["cross_gain_y"]) == (0.38, 0.197)
+    assert c["gain_ratio_yx"] == 2.061
+    assert c["cal_to_trial1_s"] == 95.0
+
+
+def test_calibration_info_without_a_calibration(tmp_path):
+    p = tmp_path / "none.asc"
+    p.write_text("MSG\t1 DISPLAY_COORDS 0 0 1024 768\nMSG\t5 TRIALID 1\n")
+    c = calibration_info(p)
+    assert c["n_calibrations"] == 0
+    assert c["cal_result"] is None
+    assert c["cal_to_trial1_s"] is None

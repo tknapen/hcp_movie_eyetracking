@@ -124,6 +124,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--hcp", type=Path, default=GEN / "gm")
     ap.add_argument("--offline", type=Path, default=GEN / "gm_offline")
+    ap.add_argument("--combined", type=Path, default=GEN / "gm_combined")
     ap.add_argument("--out", type=Path, default=GEN / "gm_compare")
     ap.add_argument("--html", type=Path, default=Path("results/dashboard/dash_gm_compare.html"))
     ap.add_argument("--draws", type=int, default=N_DRAWS)
@@ -149,6 +150,25 @@ def main(argv: list[str] | None = None) -> int:
         st = {k: paths(gms[k], mv, subs[k]) for k in gms}
         med = {k: median_of(gms[k], mv) for k in gms}
         H, Off = med["hcp"][0], med["offline"][0]
+        # the third trace: every usable in-scanner run + every offline run
+        cruns = pl.read_csv(
+            args.combined / "reference" / "runs.tsv", separator="\t", schema_overrides=SUBJ
+        ).filter(pl.col("movie") == mv)
+        c_keys = [f"{d}:{s}" for d, s in cruns.select("dataset", "subject").iter_rows()]
+        c_st = np.concatenate(
+            [
+                paths(
+                    gms["hcp"], mv, cruns.filter(pl.col("dataset") == "hcp")["subject"].to_list()
+                ),
+                paths(
+                    gms["offline"],
+                    mv,
+                    cruns.filter(pl.col("dataset") == "offline")["subject"].to_list(),
+                ),
+            ]
+        )
+        c_loo = leave_one_out_medians(c_st, min_contrib=1)
+        C = median_of(args.combined, mv)[0]
         both = content & np.isfinite(H).all(1) & np.isfinite(Off).all(1)
 
         # --- agreement ------------------------------------------------------------------
@@ -189,6 +209,7 @@ def main(argv: list[str] | None = None) -> int:
                         for m in matched_loo(st[k], i, n_other, n_draws=5, rng=rng)
                     ]
                 )
+                ci = c_keys.index(f"{k}:{s}") if f"{k}:{s}" in c_keys else None
                 row = {
                     "dataset": k,
                     "movie": mv,
@@ -196,6 +217,9 @@ def main(argv: list[str] | None = None) -> int:
                     "r_own_loo": r2(st[k][i], loo[i], content),
                     f"r_own_loo_n{n_other}": float(matched),
                     "r_other_median": r2(st[k][i], med[other][0], content),
+                    "r_combined_loo": r2(st[k][i], c_loo[ci], content)
+                    if ci is not None
+                    else r2(st[k][i], C, content),
                 }
                 rs.append(row)
             cross_rows += [
@@ -207,6 +231,7 @@ def main(argv: list[str] | None = None) -> int:
                     "r_own_loo_matched_n": r[f"r_own_loo_n{n_other}"],
                     "matched_n": n_other,
                     "r_other_median": r["r_other_median"],
+                    "r_combined_loo": r["r_combined_loo"],
                 }
                 for r in rs
             ]
@@ -250,6 +275,7 @@ def main(argv: list[str] | None = None) -> int:
                 "n_hcp": len(subs["hcp"]),
                 "n_offline": n_o,
                 "frac_tr_both": float(both.sum() / content.sum()),
+                "n_combined": len(c_keys),
                 "r_x": pearson_finite(H[:, 0], Off[:, 0], content, min_n=100),
                 "r_y": pearson_finite(H[:, 1], Off[:, 1], content, min_n=100),
                 "r_x_all_trs": pearson_finite(H[:, 0], Off[:, 0], allm, min_n=100),
@@ -271,8 +297,14 @@ def main(argv: list[str] | None = None) -> int:
                 "hcp_r_own_loo": float(h["r_own_loo"].median()),
                 "hcp_r_own_loo_matched": float(h[f"r_own_loo_n{n_o}"].median()),
                 "hcp_r_offline_median": float(h["r_other_median"].median()),
+                "hcp_r_combined_loo": float(h["r_combined_loo"].median()),
+                "r_good_combined_x": pearson_finite(H[:, 0], C[:, 0], content, min_n=100),
+                "r_good_combined_y": pearson_finite(H[:, 1], C[:, 1], content, min_n=100),
+                "r_offline_combined_x": pearson_finite(Off[:, 0], C[:, 0], content, min_n=100),
+                "r_offline_combined_y": pearson_finite(Off[:, 1], C[:, 1], content, min_n=100),
                 "offline_r_own_loo": float(o["r_own_loo"].median()),
                 "offline_r_hcp_median": float(o["r_other_median"].median()),
+                "offline_r_combined_loo": float(o["r_combined_loo"].median()),
                 "rho_dist_hcp_flicker": spearman_finite(d, fl, content, min_n=100),
                 "rho_dist_hcp_mad": spearman_finite(d, mad_h, content, min_n=100),
                 "rho_dist_offline_mad": spearman_finite(d, mad_o, content, min_n=100),
@@ -286,13 +318,20 @@ def main(argv: list[str] | None = None) -> int:
         fig, ax = plt.subplots(2, 1, figsize=(11, 4.5), sharex=True, constrained_layout=True)
         for k, (a, lab) in enumerate(zip(ax, ("x (dva)", "y (dva)"), strict=True)):
             a.plot(t, Off[:, k], color=COL["offline"], lw=0.8, label=f"offline (n={n_o})")
-            a.plot(t, H[:, k], color=COL["hcp"], lw=0.8, label=f"in-scanner (n={len(subs['hcp'])})")
+            a.plot(
+                t,
+                H[:, k],
+                color=COL["hcp"],
+                lw=0.8,
+                label=f"in-scanner GOOD (n={len(subs['hcp'])})",
+            )
+            a.plot(t, C[:, k], color="k", lw=0.5, ls="--", label=f"combined (n={len(c_keys)})")
             a.fill_between(t, -10, 10, where=~content, color="0.92", step="mid", lw=0)
             lim = np.nanpercentile(np.abs(np.r_[H[:, k], Off[:, k]]), 99.5) * 1.1
             a.set_ylim(-lim, lim)
             a.set_ylabel(lab)
-        ax[0].legend(loc="upper right", fontsize=8, ncol=2)
-        ax[0].set_title(f"{mv}: the two putative training traces (grey: rest / no movie)")
+        ax[0].legend(loc="upper right", fontsize=8, ncol=3)
+        ax[0].set_title(f"{mv}: the three putative training traces (grey: rest / no movie)")
         ax[1].set_xlabel("TR")
         figs_path.append(fig_html(fig))
         fig, ax = plt.subplots(1, 2, figsize=(7.5, 3.6), constrained_layout=True)
@@ -358,18 +397,22 @@ def main(argv: list[str] | None = None) -> int:
     fig, ax = plt.subplots(figsize=(6.5, 3.6), constrained_layout=True)
     for i, k in enumerate(gms):
         g = cross_df.filter(pl.col("dataset") == k)
-        for j, col in enumerate(("r_own_loo", "r_own_loo_matched_n", "r_other_median")):
+        for j, col in enumerate(
+            ("r_own_loo", "r_own_loo_matched_n", "r_other_median", "r_combined_loo")
+        ):
             v = g[col].drop_nans().drop_nulls().to_numpy()
-            ax.boxplot(v, positions=[i * 4 + j], widths=0.6, showfliers=False)
+            ax.boxplot(v, positions=[i * 5 + j], widths=0.6, showfliers=False)
     ax.set_xticks(
-        [0, 1, 2, 4, 5, 6],
+        [0, 1, 2, 3, 5, 6, 7, 8],
         [
-            "HCP vs\nown LOO",
-            "HCP vs own\n(n matched)",
-            "HCP vs\noffline",
-            "offline vs\nown LOO",
-            "offline vs\nown (n matched)",
-            "offline vs\nHCP",
+            "GOOD run vs\nGOOD LOO",
+            "GOOD run vs\nGOOD (n match)",
+            "GOOD run vs\noffline",
+            "GOOD run vs\ncombined LOO",
+            "offline vs\noffline LOO",
+            "offline vs\noffline (n match)",
+            "offline vs\nGOOD",
+            "offline vs\ncombined LOO",
         ],
         fontsize=7,
     )
@@ -378,43 +421,32 @@ def main(argv: list[str] | None = None) -> int:
     cross_fig = fig_html(fig)
 
     show = cmp_df.select(
-        "movie",
-        "n_hcp",
-        "n_offline",
-        "r_x",
-        "r_y",
-        "gain_x",
-        "gain_y",
-        "lag_x",
-        "lag_y",
-        "median_dist_dva",
-        "noise_floor_hcp_dva",
-        "noise_floor_offline_dva",
-    )
+        "movie", "n_hcp", "n_offline", "n_combined", "r_x", "r_y", "gain_x", "gain_y",
+        "sd_ratio_x", "sd_ratio_y", "lag_x", "lag_y", "median_dist_dva",
+        "noise_floor_hcp_dva", "noise_floor_offline_dva",
+        "r_good_combined_x", "r_good_combined_y", "r_offline_combined_x", "r_offline_combined_y",
+    )  # fmt: skip
     rel = cmp_df.select(
-        "movie",
-        "rho1_hcp",
-        "rho1_offline",
-        "hcp_n_to_match_offline",
-        "hcp_r_own_loo",
-        "hcp_r_own_loo_matched",
-        "hcp_r_offline_median",
-        "offline_r_own_loo",
-        "offline_r_hcp_median",
-    )
+        "movie", "rho1_hcp", "rho1_hcp_usable", "rho1_offline", "hcp_n_to_match_offline",
+    )  # fmt: skip
+    pred = cmp_df.select(
+        "movie", "hcp_r_own_loo", "hcp_r_own_loo_matched", "hcp_r_offline_median",
+        "hcp_r_combined_loo", "offline_r_own_loo", "offline_r_hcp_median",
+        "offline_r_combined_loo",
+    )  # fmt: skip
     tp = cmp_df.select(
-        "movie",
-        "rho_dist_hcp_flicker",
-        "rho_dist_hcp_mad",
-        "rho_dist_offline_mad",
-        "rho_dist_hcp_invalid",
-        "rho_dist_offline_ecc",
-    )
+        "movie", "rho_dist_hcp_flicker", "rho_dist_hcp_mad", "rho_dist_offline_mad",
+        "rho_dist_hcp_invalid", "rho_dist_offline_ecc",
+    )  # fmt: skip
     p = pj["hcp"]
     parts = [
-        "<html><head><meta charset='utf-8'><title>In-scanner vs offline gaze reference</title>"
+        "<html><head><meta charset='utf-8'><title>Three putative training traces</title>"
         "</head><body>",
-        "<h1>Two putative training traces: in-scanner vs offline group median</h1>",
+        "<h1>Three putative training traces</h1>",
+        "<p><b>GOOD</b>: the in-scanner median over GOOD-tier runs (the PI's default). "
+        "<b>Offline</b>: the replication's median (independent people, desktop tracker). "
+        "<b>Combined</b>: every usable in-scanner run (any tier) plus every offline run "
+        "(PI, 2026-12-05: 'all possible valid traces ... for maximal median robustness').</p>",
         "<p>Both are built by the same pipeline and parameters: missing | full-screen edge | "
         f"speed &gt; {p['max_speed_deg_s']:.0f} &deg;/s | blink, &plusmn;{p['dmz_ms']:.0f} ms "
         f"dead zone, a TR kept only with more than {p['min_valid_fraction']:.0%} valid samples, "
@@ -441,6 +473,13 @@ def main(argv: list[str] | None = None) -> int:
         "has) and vs the other dataset's median.</p>",
         rel.to_pandas().to_html(index=False, float_format="%.3f"),
         rel_fig,
+        "<h2>Which trace predicts an individual best?</h2>",
+        "<p>The question Phase 2 asks of deepMReye, asked here of the labels themselves: each "
+        "contributor's own path vs a median that excludes it. For a GOOD in-scanner run: the "
+        "GOOD median of all others (and of as many others as the offline pool has), the "
+        "offline median (independent by construction), and the combined median without that "
+        "run. Median r over contributors, content TRs.</p>",
+        pred.to_pandas().to_html(index=False, float_format="%.3f"),
         cross_fig,
         "<h2>Timepoint by timepoint: where do they part?</h2>",
         "<p>Spearman rho over content TRs between the distance of the two medians and: the "
