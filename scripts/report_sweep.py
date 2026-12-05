@@ -38,10 +38,12 @@ from hcpet.conservative import classify_truth, pearson_finite
 from hcpet.gmsweep import SweepSpec, expand_sweep, reference_metrics, select_setting
 from hcpet.viz import plot_sweep_param
 
+sys.path.insert(0, str(Path(__file__).parent))
+from build_conservative_traces import good_runs
+
 plt.switch_backend("Agg")
 
 GEN = Path("data/generated")
-RUN_TABLE = Path("results/dashboard/run_table.csv")
 NTR = {"MOVIE1": 921, "MOVIE2": 918, "MOVIE3": 915, "MOVIE4": 901}
 SUBJ = {"subject": pl.String}
 PLOTTED = {
@@ -90,12 +92,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(
             f"{args.sweep}/settings.json does not match its own spec: re-run the sweep"
         )
-    good = set(
-        pl.read_csv(RUN_TABLE, schema_overrides=SUBJ)
-        .filter(pl.col("tier") == "good")
-        .select(pl.concat_str("subject", "movie", separator="_"))
-        .to_series()
-    )
+    good, recovered = good_runs()
 
     rows: list[dict] = []
     for mv in NTR:
@@ -109,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
             q = qa.filter(pl.col("setting") == c.clean_index).with_columns(
                 pl.col("error").fill_null("")
             )
-            runs = classify_truth(q, good, params=c.params)
+            runs = classify_truth(q, good, params=c.params, recovered_good=recovered)
             contrib = sorted(runs.filter(pl.col("contributor"))["subject"])
             truth = runs.filter(pl.col("truth"))
             st = P[[idx[s] for s in contrib], c.clean_index] if contrib else P[:0, 0]

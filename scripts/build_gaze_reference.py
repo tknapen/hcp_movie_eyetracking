@@ -21,8 +21,14 @@ and results/dashboard/dash_gm_gaze.html for the PI's review. The cleaning parame
 the ones the traces were made with (<gm>/conservative/params.json); `--set` may change
 only the reference-level keys (truth_pool, min_contrib, contrib_min_tr_frac, ...).
 
+`--dataset offline` builds the same reference from the offline replication traces
+(build_conservative_traces.py --dataset offline -> data/generated/gm_offline): every run
+that cleaned and passed the gates is ground truth (the offline runs have no Stage-A tiers),
+and its C-bar check is not independent (C-bar was built from the same offline recordings).
+
     uv run python scripts/build_gaze_reference.py
     uv run python scripts/build_gaze_reference.py --set truth_pool=usable --html /tmp/x.html
+    uv run python scripts/build_gaze_reference.py --dataset offline
 """
 
 from __future__ import annotations
@@ -65,9 +71,10 @@ from hcpet.viz import (
 )
 
 plt.switch_backend("Agg")
+sys.path.insert(0, str(Path(__file__).parent))
+from build_conservative_traces import good_runs  # noqa: E402
 
 GEN = Path("data/generated")
-RUN_TABLE = Path("results/dashboard/run_table.csv")
 NTR = {"MOVIE1": 921, "MOVIE2": 918, "MOVIE3": 915, "MOVIE4": 901}
 SUBJ = {"subject": pl.String}
 LOO_FLAG = 0.3  # contributors whose r with the others' median is below this are named
@@ -137,11 +144,15 @@ def load_params(gm: Path, overrides: list[str]) -> ConservativeParams:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--gm", type=Path, default=GEN / "gm")
-    ap.add_argument("--html", type=Path, default=Path("results/dashboard/dash_gm_gaze.html"))
+    ap.add_argument("--dataset", choices=("hcp", "offline"), default="hcp")
+    ap.add_argument("--gm", type=Path, default=None, help="default data/generated/gm[_offline]")
+    ap.add_argument("--html", type=Path, default=None)
     ap.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE")
     args = ap.parse_args(argv)
-    gm: Path = args.gm
+    offline = args.dataset == "offline"
+    sfx = "_offline" if offline else ""
+    gm: Path = args.gm or GEN / f"gm{sfx}"
+    args.html = args.html or Path(f"results/dashboard/dash_gm_gaze{sfx}.html")
     ref = gm / "reference"
     (ref / "median").mkdir(parents=True, exist_ok=True)
     params = load_params(gm, args.overrides)
@@ -160,14 +171,13 @@ def main(argv: list[str] | None = None) -> int:
         p = paths(gm, m, [s])[0]
         cfrac.append(float(np.all(np.isfinite(p), axis=1)[content[m]].mean()))
     qa = qa.with_columns(pl.Series("content_frac", cfrac, dtype=pl.Float64))
-    good = set(
-        pl.read_csv(RUN_TABLE, schema_overrides=SUBJ)
-        .filter(pl.col("tier") == "good")
-        .select(pl.concat_str("subject", "movie", separator="_"))
-        .to_series()
-    )
-    runs = classify_truth(qa, good, params=params)
-    alt = classify_truth(qa, good, params=other)
+    if offline:  # no Stage-A tiers offline: every run that cleaned is "good"
+        good = set(qa.select(pl.concat_str("subject", "movie", separator="_")).to_series())
+        recovered: set[str] = set()
+    else:
+        good, recovered = good_runs()
+    runs = classify_truth(qa, good, params=params, recovered_good=recovered)
+    alt = classify_truth(qa, good, params=other, recovered_good=recovered)
     runs.write_csv(ref / "runs.tsv", separator="\t")
 
     checks, loo_rows, flick_rows, bin_rows = [], [], [], []
@@ -205,6 +215,9 @@ def main(argv: list[str] | None = None) -> int:
                 "pool": params.truth_pool,
                 "n_truth_runs": len(truth),
                 "n_contrib_runs": len(contrib),
+                "n_contrib_recovered": runs.filter(
+                    (pl.col("movie") == mv) & pl.col("contributor") & pl.col("recovered")
+                ).height,
                 f"n_contrib_{other_pool}_pool": len(alt_contrib),
                 "n_per_tr_min": m["n_per_tr_min"],
                 "n_per_tr_median": m["n_per_tr_median"],
@@ -310,7 +323,7 @@ def main(argv: list[str] | None = None) -> int:
         print(chk)
         print(flk)
     for r in checks:
-        if min(r["r_other_pool_x"], r["r_other_pool_y"]) < 0.95:
+        if not offline and min(r["r_other_pool_x"], r["r_other_pool_y"]) < 0.95:
             print(f"ESCALATE {r['movie']}: r({params.truth_pool}, {other_pool} pool) < 0.95")
         if min(r[f"r_{other_centring}_x"], r[f"r_{other_centring}_y"]) < 0.98:
             print(f"ESCALATE {r['movie']}: r({params.centring}, {other_centring} centring) < 0.98")
@@ -351,8 +364,16 @@ def main(argv: list[str] | None = None) -> int:
     }[params.flicker_mode]
     parts = [
         "<html><head><meta charset='utf-8'><title>Group-median gaze reference</title></head><body>",
-        "<h1>Phase 1: the ground-truth gaze reference</h1>",
-        f"<p>{runs.height} runs with an in-scanner .asc; {cleaned.height} cleaned, {n_fail} failed "
+        "<h1>Phase 1: the ground-truth gaze reference"
+        + (" (offline replication)</h1>" if offline else "</h1>"),
+        "<p><b>Offline replication</b> (desktop EyeLink, left eye, 1920x1080 screen; no "
+        "Stage-A tiers, so every run that cleaned is ground truth). The C&#772; check is not "
+        "independent here: C&#772; was built from these recordings with the Stage-A cleaner."
+        "</p>"
+        if offline
+        else "",
+        f"<p>{runs.height} runs with an {'offline' if offline else 'in-scanner'} .asc; "
+        f"{cleaned.height} cleaned, {n_fail} failed "
         f"to parse; {int(runs['truth'].sum())} ground-truth runs (pool: <b>{params.truth_pool}"
         f"</b>), {int(runs['contributor'].sum())} contribute to the median "
         f"(&ge; {params.contrib_min_tr_frac:.0%} of TRs valid, &ge; {params.min_contrib} per TR). "

@@ -99,6 +99,14 @@ box-review:
 
 # --- group-median gaze reference, Phase 1 (docs/stageB_groupmedian.md) --------
 
+# Stage-A tiers for runs the usability table could not grade (500 Hz HTARGET, missing TRIALIDs)
+gm-recover jobs="16":
+    uv run python scripts/build_usability_table.py --recover --jobs {{jobs}}
+
+# How much a TR grid fitted from TRIALID 1 alone changes a run's path (full-marker runs)
+gm-validate-grid jobs="16":
+    uv run python scripts/validate_tr_grid.py --jobs {{jobs}}
+
 # Conservative per-TR gaze for every HCP .asc (CPU, ~20 min at 16 jobs).
 # Extra args go to the script, e.g. `just gm-clean 16 --set dmz_ms=250 --out data/generated/gm_dmz250`
 gm-clean jobs="16" *args="":
@@ -107,6 +115,15 @@ gm-clean jobs="16" *args="":
 # Ground truth, group-median path, checks, flicker per TR and results/dashboard/dash_gm_gaze.html
 gm-reference *args="":
     uv run python scripts/build_gaze_reference.py {{args}}
+
+# The offline replication through the same cleaner and reference -> data/generated/gm_offline
+gm-offline jobs="16":
+    uv run python scripts/build_conservative_traces.py --dataset offline --jobs {{jobs}}
+    uv run python scripts/build_gaze_reference.py --dataset offline
+
+# In-scanner vs offline median: agreement, reliability vs n, per-TR divergence -> dash_gm_compare.html
+gm-compare *args="":
+    uv run python scripts/compare_gaze_references.py {{args}}
 
 # Clean every run under every setting of configs/gm_sweep.yaml (CPU, ~20 min one-at-a-time)
 gm-sweep jobs="16" *args="":

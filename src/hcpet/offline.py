@@ -20,6 +20,7 @@ import polars as pl
 import structlog
 
 from hcpet.errors import AlignmentError, HcpetError, InsufficientDataError
+from hcpet.eyelink import RunSamples
 from hcpet.geometry import ScreenGeometry
 from hcpet.io import read_asc
 from hcpet.quality import FlickerParams, clean_dva_trace
@@ -232,6 +233,62 @@ def parse_offline(
         onset_ms=onset,
         valid_fraction=float(trace["valid"].to_numpy().mean()) if trace.height else 0.0,
         flicker_fraction=float(trace["is_flicker"].to_numpy().mean()) if trace.height else 0.0,
+    )
+
+
+def load_offline_samples(asc_path: Path, *, n_tr: int, eye: str = "left") -> RunSamples:
+    """Parse one offline run for the conservative clean, on the HCP TR grid.
+
+    The offline counterpart of :func:`hcpet.eyelink.load_run_samples`, so the PI's
+    conservative cleaner (:func:`hcpet.eyelink.clean_run_samples`) runs unchanged on both
+    datasets. The offline rig has no scanner: TR ``k`` (1-based) opens ``(k-1) * 1000`` ms
+    after the movie-content onset (``start_type-stim_trial-0_phase-1``), which is the HCP
+    movie clock at lag 0 (scripts/validate_stages.py). The whole recording is kept, so the
+    dead zone sees loss before the movie starts. Screen edges are the full 1920x1080
+    display (PI, 2026-12-05: full screen, not the 1536x1080 movie frame), and gaze is
+    converted with the rig's physical (tangent) geometry.
+
+    Parameters
+    ----------
+    asc_path : Path
+        The offline binocular ``.asc``.
+    n_tr : int
+        TRs (= movie seconds) of the HCP run this movie belongs to.
+    eye : {"left", "right"}
+        Which eye. ``left`` is the calibrated active eye (as for C̄).
+
+    Raises
+    ------
+    HcpetError
+        On an unknown eye.
+    AlignmentError
+        If the movie-onset marker is missing.
+    """
+    if eye not in ("left", "right"):
+        raise HcpetError(f"unknown eye: {eye!r} (left | right)")
+    asc_path = Path(asc_path)
+    onset = movie_onset_ms(asc_path, expected_duration_s=float(n_tr))
+    rec = read_asc(asc_path)
+    s = rec.samples
+    sfx = "" if eye == "left" else "_right"
+    pupil = s["pupil"]
+    if pupil.dtype == pl.List(pl.Float64):
+        pupil = pupil.list.get(0 if eye == "left" else 1, null_on_oob=True)
+    ev = rec.events
+    if not ev.is_empty() and "eye" in ev.columns:
+        ev = ev.filter(pl.col("eye") == eye)
+    sr = float(rec.header.sampling_rate_hz or offline_geometry().sampling_rate_hz)
+    return RunSamples(
+        asc=asc_path.name,
+        time_ms=s["time_ms"].to_numpy().astype(np.float64),
+        x_px=s[f"x_px{sfx}"].to_numpy().astype(np.float64),
+        y_px=s[f"y_px{sfx}"].to_numpy().astype(np.float64),
+        pupil=pupil.to_numpy().astype(np.float64),
+        sampling_rate_hz=sr,
+        geometry=offline_geometry(),
+        blink_intervals=_blink_intervals(ev),
+        trialid=np.arange(1, n_tr + 1, dtype=np.int64),
+        onset_ms=onset + 1000.0 * np.arange(n_tr, dtype=np.float64),
     )
 
 

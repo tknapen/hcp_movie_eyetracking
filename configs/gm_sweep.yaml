@@ -3,7 +3,7 @@
 # Read by hcpet.gmsweep.load_sweep_config; run with `just gm-sweep` + `just gm-sweep-report`.
 #
 # mode ofat: the baseline (configs/qa.yaml `conservative:`) plus every value below varied
-#            one key at a time (here 1 + 3 + 3 + 3 + 2 + 1 + 1 + 2 + 1 = 17 settings).
+#            one key at a time (here 1 + 3 + 3 + 3 + 2 + 1 + 1 + 1 + 2 + 1 + 1 = 19 settings).
 # mode grid: every combination of every list (clean x reference; ~1 h of CPU per 100
 #            clean settings at 16 jobs).
 # The PI's floors hold for every value: dmz_ms >= 150, min_valid_fraction >= 0.5 (strict >).
@@ -16,12 +16,14 @@ clean:
   min_valid_fraction: [0.5, 0.6, 0.75, 0.9]
   flicker_mode: [diagnostic, tr, sample]
   centring: [median, detrend]
+  synthetic_tr_grid: [true, false]   # fitted TR grid for runs with incomplete TRIALIDs (PI, 2026-12-05)
 
 # Reuse the cleaned runs: which runs enter the median.
 reference:
   truth_pool: [good, usable]
   min_contrib: [5, 10, 15]
   contrib_min_tr_frac: [0.25, 0.5]
+  include_recovered: [true, false]   # + the 500 Hz / fitted-grid runs graded GOOD after the fix
 
 # A setting is eligible for selection only if it labels at least this fraction of TRs in
 # every movie; among the eligible, the report ranks by r with the offline C-bar on the TRs
