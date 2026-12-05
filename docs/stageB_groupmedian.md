@@ -296,6 +296,29 @@ Dashboards: private artifact https://claude.ai/artifact/KuQRgaf8n4EFt8MRSzpkgL
   flicker matters less (ρ 0.03–0.24), and so do invalid samples and eccentricity
   (≤ 0.15).
 
+**Sweep, re-run** (`just gm-sweep 32 --force`: 14 clean-level settings × 649 runs; movies
+averaged; `sweep/summary.tsv`):
+
+| Setting | r C̄ (common TRs) | Split-half | LOO r | TRs labelled (worst movie) | Removed | Contributors |
+|---|---|---|---|---|---|---|
+| **baseline** | **0.902** | 0.970 | 0.703 | 99.9 % | 18 % | 197 |
+| dmz 200 / 250 / 300 ms | 0.901 / 0.898 / 0.896 | 0.968–0.966 | 0.704–0.711 | 99.9–99.7 % | 20–25 % | 197 |
+| speed 600 / 800 / 1500 °/s | 0.902 | 0.970 | 0.703 | 99.9 % | 18 % | 197 |
+| > 60 / 75 / 90 % valid | 0.900 / 0.896 / 0.895 | 0.968–0.962 | 0.708–0.720 | 99.8–99.3 % | 18 % | 196–197 |
+| flicker per TR / per sample | 0.900 / 0.882 | 0.968 / 0.941 | 0.705 / (0.744) | 99.9 / **76 %** | 18 / 61 % | 197 / 145 |
+| detrend centring | 0.899 | 0.970 | 0.702 | 99.9 % | 18 % | 197 |
+| no fitted TR grid | 0.900 | 0.967 | 0.703 | 99.9 % | 17 % | 180 |
+| no recovered runs | 0.896 | 0.960 | 0.698 | 99.9 % | 16 % | 144 |
+| pool: all usable runs (≈ trace C without offline) | 0.902 | 0.983 | 0.682 | 100 % | 44 % | 504 |
+| min_contrib 5 / 15; contributors ≥ 50 % TRs | 0.902 | 0.970 | 0.703 | 99.9–100 % | 18 % | 197 |
+
+- The recovered 500 Hz and fitted-grid runs help, if modestly: r with C̄ rises 0.896 →
+  0.902, and split-half 0.960 → 0.970. The baseline is again the best setting, now tied
+  with the all-usable pool on r with C̄.
+- Everything else reads as before: stricter dead zones and valid-sample rules buy a little
+  LOO r at a small cost in the median's reliability, and masking flicker per sample
+  destroys coverage.
+
 **Data quality** (`just gm-quality`, `dash_gm_quality.html`, `gm/quality/summary.tsv`;
 medians over runs):
 
