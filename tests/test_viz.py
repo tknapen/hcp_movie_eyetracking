@@ -4,12 +4,15 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from hcpet.viz import (
+    plot_decoded_path,
     plot_deviation_by_flicker,
     plot_flicker_timeline,
     plot_loo_scores,
     plot_median_path,
+    plot_paired_scores,
     plot_removal_breakdown,
     plot_run_validity,
+    plot_score_strips,
     plot_sweep_param,
 )
 
@@ -75,4 +78,30 @@ def test_plot_deviation_by_flicker_one_line_per_movie():
         centres, {"MOVIE1": np.array([1.0, 1.2, 1.6]), "MOVIE2": np.array([0.9, np.nan, 1.5])}
     )
     assert len(ax.lines) == 2
+    plt.close("all")
+
+
+def test_plot_paired_scores_uses_shared_finite_subjects_only():
+    ax = plot_paired_scores(
+        {"a": 0.8, "b": 0.6, "c": 0.5, "d": float("nan")},
+        {"a": 0.7, "b": 0.65, "d": 0.3},
+        title="AP",
+    )
+    assert ax.get_title() == "AP (n = 2)"
+    assert ax.collections[0].get_offsets().shape == (2, 2)
+    plt.close("all")
+
+
+def test_plot_score_strips_draws_one_column_per_model():
+    ax = plot_score_strips({"A": np.array([0.5, 0.6, np.nan]), "median": np.array([0.4, 0.45])})
+    assert [t.get_text() for t in ax.get_xticklabels()] == ["A", "median"]
+    assert len(ax.collections) == 2
+    plt.close("all")
+
+
+def test_plot_decoded_path_draws_three_series_per_axis():
+    a = np.random.default_rng(0).normal(size=(50, 2))
+    ax_x, ax_y = plot_decoded_path(a, a, a, title="s")
+    assert len(ax_x.lines) == 3 and len(ax_y.lines) == 3
+    assert ax_x.get_title() == "s"
     plt.close("all")

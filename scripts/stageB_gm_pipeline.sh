@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# =============================================================================
+# scripts/stageB_gm_pipeline.sh — group-median deepMReye CV (docs/stageB_groupmedian.md,
+# docs/superpowers/plans/2026-12-05-gm-phase2-cv-design.md)
+#
+#   bash scripts/stageB_gm_pipeline.sh build                    folds, medians, labels, lists (CPU)
+#   bash scripts/stageB_gm_pipeline.sh train ARM SEED FOLD [STEPS] [TAG]
+#        ARM = A | B | pretrained   FOLD = 0..4 | all | cv (= 0 1 2 3 4)
+#   bash scripts/stageB_gm_pipeline.sh score                    scores + dash_gm_cv.html
+#   bash scripts/stageB_gm_pipeline.sh stage1                   smoke, pretrained x5, A x5, score
+#
+# Idempotent: a fold is retrained only when its fingerprint (labels, run lists, arm, steps,
+# seed, weights) differs from the one in its TRAIN.done.
+#
+# GPU choice (the node is shared: other jobs may hold a GPU). The picker takes the GPU with
+# the MOST free memory, requires HCPET_GPU_MIN_FREE_MB free and no foreign compute process
+# on it, waits up to HCPET_GPU_WAIT_MIN minutes for that, and pins it by UUID. Force one with
+# HCPET_GPU=<index or UUID>.
+# Tunables: HCPET_GPU, HCPET_GPU_MIN_FREE_MB [10000], HCPET_GPU_WAIT_MIN [240].
+# =============================================================================
+set -uo pipefail
+
+PROJ=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$PROJ" || exit 1
+export PATH="$HOME/.pixi/bin:$HOME/.local/bin:$PATH"
+
+CV=data/generated/gm_cv
+OUT=data/generated/stageB_gm
+WEIGHTS=data/generated/deepmreye_weights/datasets_1to6.h5
+GPU_MIN_FREE_MB=${HCPET_GPU_MIN_FREE_MB:-10000}
+GPU_WAIT_MIN=${HCPET_GPU_WAIT_MIN:-240}
+
+mkdir -p logs
+LOG="logs/stageB_gm_${1:-none}_$(date +%Y%m%d_%H%M%S).log"
+exec > >(tee -a "$LOG") 2>&1
+echo "== stageB_gm_pipeline $* — $(date) on $(hostname) (log: $LOG) =="
+
+# Print "<uuid> <free MiB> <n foreign compute procs>" for every GPU, most free first.
+gpu_table() {
+  local uuid free procs
+  nvidia-smi --query-gpu=uuid,memory.free --format=csv,noheader,nounits |
+    while IFS=', ' read -r uuid free; do
+      procs=$(nvidia-smi --query-compute-apps=gpu_uuid --format=csv,noheader | grep -c "$uuid")
+      echo "$uuid $free $procs"
+    done | sort -k2 -nr
+}
+
+pick_gpu() {
+  local waited=0 line uuid free procs
+  if [ -n "${HCPET_GPU:-}" ]; then
+    uuid=$(nvidia-smi --query-gpu=uuid --format=csv,noheader -i "$HCPET_GPU") || return 1
+    echo "   GPU forced by HCPET_GPU=$HCPET_GPU -> $uuid" >&2
+    echo "$uuid"
+    return 0
+  fi
+  while :; do
+    nvidia-smi --query-gpu=index,name,uuid,memory.used,memory.free,utilization.gpu \
+      --format=csv,noheader | sed 's/^/   gpu: /' >&2
+    line=$(gpu_table | awk '$3 == 0' | head -1)
+    read -r uuid free procs <<<"$line"
+    if [ -n "${uuid:-}" ] && [ "${free:-0}" -ge "$GPU_MIN_FREE_MB" ]; then
+      echo "   picked $uuid: ${free} MiB free, no other compute process" >&2
+      echo "$uuid"
+      return 0
+    fi
+    if [ "$waited" -ge "$GPU_WAIT_MIN" ]; then
+      echo "   FATAL: no idle GPU with ${GPU_MIN_FREE_MB} MiB free after ${waited} min" >&2
+      return 1
+    fi
+    echo "   waiting for an idle GPU (need ${GPU_MIN_FREE_MB} MiB free); ${waited}/${GPU_WAIT_MIN} min" >&2
+    sleep 300
+    waited=$((waited + 5))
+  done
+}
+
+lists() {  # seed fold -> "train.csv test.csv"
+  local seed=$1 fold=$2
+  if [ "$fold" = all ]; then echo "$CV/train_runs/all_all.csv $CV/train_runs/all_all.csv"
+  else echo "$CV/train_runs/seed$seed/fold${fold}_all.csv $CV/test_runs/seed$seed/fold$fold.csv"; fi
+}
+
+labels_dir() {  # seed fold
+  if [ "$2" = all ]; then echo "$CV/labels/A/all"; else echo "$CV/labels/A/seed$1/fold$2"; fi
+}
+
+fingerprint() {  # arm seed fold steps
+  local arm=$1 seed=$2 fold=$3 steps=$4 tr tst labels
+  read -r tr tst <<<"$(lists "$seed" "$fold")"
+  labels=$(cat "$(labels_dir "$seed" "$fold")"/*.npy 2>/dev/null | cksum | cut -d' ' -f1)
+  printf 'trace=A epi=all arm=%s seed=%s fold=%s steps=%s labels=%s train=%s test=%s weights=%s' \
+    "$arm" "$seed" "$fold" "${steps:-default}" "$labels" \
+    "$(cksum < "$tr" | cut -d' ' -f1)" "$(cksum < "$tst" | cut -d' ' -f1)" "$(basename "$WEIGHTS")"
+}
+
+out_dir() {  # arm seed fold tag
+  local name
+  if [ "$1" = pretrained ]; then name=pretrained; else name="A_all_$1"; fi
+  echo "$OUT/$name${4:+_$4}/seed$2/fold$3"
+}
+
+train_one() {  # arm seed fold [steps] [tag]
+  local arm=$1 seed=$2 fold=$3 steps=${4:-} tag=${5:-} dir fp gpu rc
+  dir=$(out_dir "$arm" "$seed" "$fold" "$tag")
+  [ -f "$(lists "$seed" "$fold" | cut -d' ' -f2)" ] || { echo "FATAL: run 'build' first"; return 1; }
+  fp=$(fingerprint "$arm" "$seed" "$fold" "$steps")
+  if [ -f "$dir/TRAIN.done" ] && [ "$(cat "$dir/TRAIN.done")" = "$fp" ] \
+     && [ -n "$(ls "$dir"/pred/pred_*.npy 2>/dev/null | head -1)" ]; then
+    echo "-- $arm seed $seed fold $fold: already done on these inputs — skipping"
+    return 0
+  fi
+  gpu=$(pick_gpu) || return 1
+  # An empty value would set CUDA_VISIBLE_DEVICES="" and silently train on CPU for days.
+  [[ "$gpu" =~ ^GPU- ]] || { echo "FATAL: no usable GPU ('$gpu')"; return 1; }
+  echo "-- $arm seed $seed fold $fold on $gpu (steps=${steps:-arm default}) — $(date) --"
+  # Grow GPU memory on demand instead of TF grabbing the whole card: the node is shared.
+  TF_FORCE_GPU_ALLOW_GROWTH=true CUDA_VISIBLE_DEVICES="$gpu" pixi run -e deepmreye python scripts/stageB_gm_train.py \
+    --arm "$arm" --seed "$seed" --fold "$fold" ${steps:+--steps "$steps"} ${tag:+--tag "$tag"}
+  rc=$?
+  [ "$rc" -eq 0 ] || { echo "   $arm seed $seed fold $fold FAILED (rc=$rc)"; return 1; }
+  printf '%s' "$fp" > "$dir/TRAIN.done"
+  echo "-- $arm seed $seed fold $fold done — $(date) --"
+}
+
+case "${1:-}" in
+  build) uv run python scripts/build_gm_cv.py ;;
+  train)
+    arm=${2:?arm}; seed=${3:?seed}; fold=${4:?fold}; steps=${5:-}; tag=${6:-}
+    if [ "$fold" = cv ]; then folds="0 1 2 3 4"; else folds=$fold; fi
+    for f in $folds; do train_one "$arm" "$seed" "$f" "$steps" "$tag" || exit 1; done ;;
+  score) uv run python scripts/score_gm_cv.py ;;
+  stage1)
+    train_one A 0 0 200 smoke || exit 1
+    for f in 0 1 2 3 4; do train_one pretrained 0 "$f" || exit 1; done
+    for f in 0 1 2 3 4; do train_one A 0 "$f" || exit 1; done
+    uv run python scripts/score_gm_cv.py ;;
+  *) sed -n '2,20p' "$0"; exit 2 ;;
+esac

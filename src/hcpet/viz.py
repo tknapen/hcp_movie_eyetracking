@@ -8,6 +8,8 @@ or pipeline rule that writes to ``results/figures/``.
 import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
+from jaxtyping import Float
+from numpy import ndarray as Array
 
 from hcpet.gaze import validate_gaze_frame
 
@@ -378,3 +380,95 @@ def plot_deviation_by_flicker(
     ax.set_ylabel("|run - others' median| (dva)")
     ax.legend(loc="upper left", frameon=False, fontsize="small")
     return ax
+
+
+def plot_paired_scores(
+    new: dict[str, float],
+    old: dict[str, float],
+    *,
+    ax: plt.Axes | None = None,
+    label_new: str = "new",
+    label_old: str = "production",
+    title: str = "",
+) -> plt.Axes:
+    """Per-subject scatter of two models' scores on shared subjects, with the identity line."""
+    if ax is None:
+        _, ax = plt.subplots(figsize=(4, 4), constrained_layout=True)
+    keys = sorted(k for k in set(new) & set(old) if np.isfinite(new[k]) and np.isfinite(old[k]))
+    x = np.array([old[k] for k in keys], dtype=np.float64)
+    y = np.array([new[k] for k in keys], dtype=np.float64)
+    ax.plot([-1, 1], [-1, 1], color="0.6", lw=0.6)
+    ax.scatter(x, y, s=14, color="C0")
+    ax.set_xlim(-0.2, 1.0)
+    ax.set_ylim(-0.2, 1.0)
+    ax.set_aspect("equal")
+    ax.set_xlabel(f"{label_old}: r vs own gaze")
+    ax.set_ylabel(f"{label_new}: r vs own gaze")
+    ax.set_title(f"{title} (n = {len(keys)})")
+    return ax
+
+
+def plot_score_strips(
+    scores: dict[str, Float[Array, " n"]],
+    *,
+    ax: plt.Axes | None = None,
+    ylabel: str = "r vs own gaze",
+    title: str = "",
+) -> plt.Axes:
+    """One box-and-strip column per model (dict order), the median written above each."""
+    if ax is None:
+        _, ax = plt.subplots(figsize=(1.6 + 1.2 * len(scores), 4), constrained_layout=True)
+    rng = np.random.default_rng(0)
+    for i, vals in enumerate(scores.values()):
+        v = np.asarray(vals, dtype=np.float64)
+        v = v[np.isfinite(v)]
+        if v.size == 0:
+            continue
+        ax.boxplot(v, positions=[i], widths=0.5, showfliers=False)
+        ax.scatter(i + rng.uniform(-0.15, 0.15, v.size), v, s=8, alpha=0.6, color=f"C{i}")
+        ax.annotate(
+            f"{np.median(v):.2f}",
+            (i, float(v.max())),
+            xytext=(0, 4),
+            textcoords="offset points",
+            ha="center",
+            fontsize=8,
+        )
+    ax.set_xticks(range(len(scores)), list(scores), rotation=20)
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+    return ax
+
+
+def plot_decoded_path(
+    own: Float[Array, "n 2"],
+    pred: Float[Array, "n 2"],
+    median: Float[Array, "n 2"],
+    *,
+    axes: tuple[plt.Axes, plt.Axes] | None = None,
+    title: str = "",
+) -> tuple[plt.Axes, plt.Axes]:
+    """x and y over TRs: the subject's own gaze, the decoded path and the training median.
+
+    Each series is centred on its own median, as the scores are.
+    """
+    if axes is None:
+        _, (ax_x, ax_y) = plt.subplots(2, 1, figsize=(10, 4), sharex=True, constrained_layout=True)
+    else:
+        ax_x, ax_y = axes
+
+    def c(a: Float[Array, "n 2"]) -> Float[Array, "n 2"]:
+        a = np.asarray(a, dtype=np.float64)
+        ok = np.all(np.isfinite(a), axis=1)
+        return a - (np.median(a[ok], axis=0) if ok.any() else 0.0)
+
+    t = np.arange(len(own))
+    for ax, i, name in ((ax_x, 0, "x"), (ax_y, 1, "y")):
+        ax.plot(t, c(median)[:, i], color="0.6", lw=0.8, label="training median")
+        ax.plot(t, c(own)[:, i], color="C0", lw=0.8, label="own gaze")
+        ax.plot(t, c(pred)[:, i], color="C3", lw=0.8, label="decoded")
+        ax.set_ylabel(f"{name} (dva)")
+    ax_x.set_title(title)
+    ax_x.legend(loc="upper right", frameon=False, ncol=3, fontsize=8)
+    ax_y.set_xlabel("TR")
+    return ax_x, ax_y

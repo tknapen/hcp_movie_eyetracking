@@ -148,3 +148,21 @@ gm-sweep jobs="16" *args="":
 # Score every sweep setting -> data/generated/gm/sweep/summary.tsv, dash_gm_sweep.html
 gm-sweep-report *args="":
     uv run python scripts/report_sweep.py {{args}}
+
+# --- group-median deepMReye CV, Phase 2 (docs/superpowers/plans/2026-12-05-gm-phase2-cv-design.md)
+
+# Frozen folds, leave-subjects-out GOOD medians, labels, run lists (CPU, ~20 s)
+gm-cv-build:
+    bash scripts/stageB_gm_pipeline.sh build
+
+# Fine-tune / predict one arm x seed x fold on an idle GPU (fold: 0..4 | all | cv)
+gm-cv-train arm="A" seed="0" fold="cv" steps="" tag="":
+    bash scripts/stageB_gm_pipeline.sh train "{{arm}}" "{{seed}}" "{{fold}}" "{{steps}}" "{{tag}}"
+
+# Score every model vs own gaze -> results/dashboard/dash_gm_cv.html
+gm-cv-score:
+    bash scripts/stageB_gm_pipeline.sh score
+
+# CV stage 1: smoke, pretrained x 5 folds, trace A x 5 folds, score (hours: run detached)
+gm-cv-stage1:
+    bash scripts/stageB_gm_pipeline.sh stage1
