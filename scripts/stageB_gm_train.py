@@ -20,8 +20,8 @@ Reads data/generated/gm_cv/{train_runs/seed<s>/fold<k>_all.csv, test_runs/seed<s
 Writes data/generated/stageB_gm/<trace>_<epi>_<arm>[_<tag>]/seed<s>/fold<k>/ (pretrained:
 stageB_gm/pretrained[_<tag>]/seed<s>/fold<k>/): model_inference.weights.h5,
 pred/pred_<subj>_<MOVIE>.npy (n_TR, 2 dva), pred/euc_<subj>_<MOVIE>.npy (n_TR,),
-batches.log, run.json. dataset_train/ and dataset_eval/ (~91 MB per run) are deleted at
-the end unless --keep-dataset.
+batches.log, run.json. dataset_train/ and dataset_eval/ (~91 MB per run) are built under --scratch
+(node-local NVMe) and deleted at the end unless --keep-dataset.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 import pickle
 import shutil
 import sys
@@ -46,6 +47,12 @@ if TYPE_CHECKING:
 CV = Path("data/generated/gm_cv")
 OUT_ROOT = Path("data/generated/stageB_gm")
 WEIGHTS = Path("data/generated/deepmreye_weights/datasets_1to6.h5")
+# deepMReye reads a whole run npz (~91 MB; npz cannot be memory-mapped) for every sample, so
+# from the network share a batch of 8 costs ~0.7 GB of I/O (1.6 s/step measured on
+# 2026-12-06). The transient datasets therefore live on node-local NVMe.
+SCRATCH = Path(
+    os.environ.get("HCPET_GM_SCRATCH", f"/scratch/{os.environ.get('USER', 'hcpet')}/hcpet_gm")
+)
 NTR = {"MOVIE1": 921, "MOVIE2": 918, "MOVIE3": 915, "MOVIE4": 901}
 TRACE = "A"
 EPI = "all"
@@ -190,25 +197,27 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--keep-dataset", action="store_true")
     ap.add_argument("--cv-dir", type=Path, default=CV)
     ap.add_argument("--out-root", type=Path, default=OUT_ROOT)
+    ap.add_argument("--scratch", type=Path, default=SCRATCH, help="node-local dir for the npz")
     args = ap.parse_args(argv)
     arm = dict(ARMS[args.arm])
     if args.steps is not None:
         arm["steps"] = args.steps
     out = out_dir(args.out_root, args.arm, args.tag, args.seed, args.fold)
     out.mkdir(parents=True, exist_ok=True)
+    ds = out_dir(args.scratch, args.arm, args.tag, args.seed, args.fold)
 
     # Build every npz BEFORE TensorFlow is imported: forking worker processes after TF has
     # started its thread pools can deadlock.
     train_csv, test_csv = run_lists(args.cv_dir, args.seed, args.fold)
     test_rows = load_runs(test_csv if test_csv is not None else train_csv)
-    eval_files = build(test_rows, out / "dataset_eval", dummy_label=True, jobs=args.jobs)
+    eval_files = build(test_rows, ds / "dataset_eval", dummy_label=True, jobs=args.jobs)
     train_files: list[Path] = []
     if arm["steps"] > 0:
         train_rows = load_runs(train_csv)
         held = {r["subject"] for r in test_rows} if test_csv is not None else set()
         if leak := held & {r["subject"] for r in train_rows}:
             raise SystemExit(f"LEAK: held-out subjects in the training list: {sorted(leak)}")
-        train_files = build(train_rows, out / "dataset_train", dummy_label=False, jobs=args.jobs)
+        train_files = build(train_rows, ds / "dataset_train", dummy_label=False, jobs=args.jobs)
         print(f"training runs: {len(train_files)} of {len(train_rows)}", flush=True)
 
     import keras
@@ -297,7 +306,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     if not args.keep_dataset:
         for d in ("dataset_train", "dataset_eval"):
-            shutil.rmtree(out / d, ignore_errors=True)
+            shutil.rmtree(ds / d, ignore_errors=True)
     return 0
 
 

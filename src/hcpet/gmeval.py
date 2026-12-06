@@ -267,6 +267,39 @@ def centred_euclidean_error(
     return float(np.median(np.hypot(*(p - r).T)))
 
 
+def amplitude_ratio(
+    pred: Float[Array, "n 2"], ref: Float[Array, "n 2"], mask: Bool[Array, " n"], *, min_n: int
+) -> tuple[float, float]:
+    """Per-axis SD(pred) / SD(ref) over common TRs; < 1 means compressed predictions."""
+    ok = _ok_rows(pred, ref, mask=mask)
+    if ok.sum() < min_n:
+        return float("nan"), float("nan")
+    sp, sr = np.std(pred[ok], axis=0), np.std(ref[ok], axis=0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = np.where(sr > 0, sp / sr, np.nan)
+    return float(ratio[0]), float(ratio[1])
+
+
+def rescale_to_reference(
+    pred: Float[Array, "n 2"], ref: Float[Array, "n 2"], mask: Bool[Array, " n"], *, min_n: int
+) -> Float[Array, "n 2"]:
+    """``pred`` stretched per axis about its median to ``ref``'s SD on common TRs.
+
+    With ``ref`` the fold's out-of-sample median this uses no test-subject data: it asks how
+    large the error would be if the prediction had the label's amplitude. NaN if too few TRs.
+    """
+    ax, ay = amplitude_ratio(pred, ref, mask, min_n=min_n)
+    out = np.asarray(pred, dtype=np.float64).copy()
+    ok = _ok_rows(pred, ref, mask=mask)
+    for a, g in ((0, ax), (1, ay)):
+        if not np.isfinite(g) or g == 0:
+            out[:, a] = np.nan
+            continue
+        c = np.median(out[ok, a])
+        out[:, a] = c + (out[:, a] - c) / g
+    return out
+
+
 def partial_r(
     pred: Float[Array, " n"],
     own: Float[Array, " n"],
@@ -325,6 +358,8 @@ def score_run(
 
     r_own_x, r_own_y, r_own = r2(pred, own)
     null_med = r2(fold_median, own)[2]
+    amp_x, amp_y = amplitude_ratio(pred, fold_median, mask, min_n=min_n)
+    rescaled = rescale_to_reference(pred, fold_median, mask, min_n=min_n)
     return {
         "r_own_x": r_own_x,
         "r_own_y": r_own_y,
@@ -343,6 +378,9 @@ def score_run(
         "r_off_pred": r2(pred, offline)[2],
         "r_off_own": r2(own, offline)[2],
         "n_scored": float(_ok_rows(pred, own, mask=mask).sum()),
+        "amp_x": amp_x,
+        "amp_y": amp_y,
+        "euc_own_rescaled": centred_euclidean_error(rescaled, own, mask, min_n=min_n),
     }
 
 

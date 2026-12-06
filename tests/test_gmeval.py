@@ -6,6 +6,7 @@ import pytest
 
 from hcpet.config import ConservativeParams, QaThresholds
 from hcpet.gmeval import (
+    amplitude_ratio,
     assign_checked_folds,
     assign_folds,
     centred_euclidean_error,
@@ -16,6 +17,7 @@ from hcpet.gmeval import (
     paired_wilcoxon,
     partial_r,
     pearson_finite,
+    rescale_to_reference,
     residual_r,
     score_run,
     subject_bootstrap_ci,
@@ -196,6 +198,9 @@ def test_score_run_reports_every_metric_and_respects_the_mask():
         "r_off_pred",
         "r_off_own",
         "n_scored",
+        "amp_x",
+        "amp_y",
+        "euc_own_rescaled",
     }
     assert np.isnan(out["r_own"])
     assert out["n_scored"] == 50
@@ -204,6 +209,22 @@ def test_score_run_reports_every_metric_and_respects_the_mask():
     assert full["euc_own"] == pytest.approx(0.0)
     assert full["gain_over_null"] == pytest.approx(1.0 - full["null_med"])
     assert full["r_off_pred"] == pytest.approx(1.0)  # a prediction equal to the offline path
+
+
+def test_amplitude_ratio_and_rescaling_expose_compressed_predictions():
+    rng = np.random.default_rng(3)
+    med = rng.normal(size=(400, 2)) * np.array([2.6, 1.4])
+    pred = 0.5 * med + np.array([0.3, -0.2])  # right shape, half the amplitude, offset
+    m = np.ones(400, bool)
+    ax, ay = amplitude_ratio(pred, med, m, min_n=100)
+    assert (ax, ay) == (pytest.approx(0.5), pytest.approx(0.5))
+    back = rescale_to_reference(pred, med, m, min_n=100)
+    assert centred_euclidean_error(back, med, m, min_n=100) == pytest.approx(0.0, abs=1e-9)
+    assert np.all(np.isnan(amplitude_ratio(pred, med, np.zeros(400, bool), min_n=100)))
+    out = score_run(pred, med, med, med, m, min_n=100)
+    assert out["amp_x"] == pytest.approx(0.5)
+    assert out["euc_own_rescaled"] == pytest.approx(0.0, abs=1e-9)
+    assert out["euc_own"] > 0.5
 
 
 def test_fisher_mean():

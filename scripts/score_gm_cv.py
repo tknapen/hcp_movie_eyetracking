@@ -75,7 +75,7 @@ R_COLS = (
     "r_off_pred",
     "r_off_own",
 )
-MEAN_COLS = ("euc_own", "euc_med", "gain_over_null")
+MEAN_COLS = ("euc_own", "euc_med", "gain_over_null", "amp_x", "amp_y", "euc_own_rescaled")
 MIN_GAIN = 0.02  # pre-registered effect size (CV plan §7)
 
 
@@ -229,6 +229,9 @@ def summary(runs: pl.DataFrame, models: list[str]) -> pl.DataFrame:
                             "resid",
                             "r_off_pred",
                             "r_off_own",
+                            "amp_x",
+                            "amp_y",
+                            "euc_own_rescaled",
                         )
                     }
                     if not vals["r_own"]:
@@ -251,6 +254,9 @@ def summary(runs: pl.DataFrame, models: list[str]) -> pl.DataFrame:
                             "resid": med(vals["resid"]),
                             "r_off_pred": med(vals["r_off_pred"]),
                             "r_off_own": med(vals["r_off_own"]),
+                            "amp_x": med(vals["amp_x"]),
+                            "amp_y": med(vals["amp_y"]),
+                            "euc_rescaled_dva": med(vals["euc_own_rescaled"]),
                         }
                     )
     return pl.DataFrame(rows)
@@ -305,6 +311,25 @@ def paired(runs: pl.DataFrame, models: list[str]) -> pl.DataFrame:
                                 "rank_biserial": res["rank_biserial"],
                             }
                         )
+    if not rows:
+        return pl.DataFrame(
+            schema={
+                "pool": pl.String,
+                "scope": pl.String,
+                "encoding": pl.String,
+                "metric": pl.String,
+                "a": pl.String,
+                "b": pl.String,
+                "n": pl.Int64,
+                "median_a": pl.Float64,
+                "median_b": pl.Float64,
+                "median_diff": pl.Float64,
+                "ci_lo": pl.Float64,
+                "ci_hi": pl.Float64,
+                "p": pl.Float64,
+                "rank_biserial": pl.Float64,
+            }
+        )
     return pl.DataFrame(rows)
 
 
@@ -422,7 +447,7 @@ def verdict(pr: pl.DataFrame) -> list[str]:
         return s.row(0, named=True) if s.height else None
 
     out = []
-    A = LABEL[TRAINED]
+    A = LABEL.get(TRAINED, TRAINED)
     for b, what in (
         ("median (null)", "the median-as-prediction null (must beat, p < 0.05)"),
         ("pretrained", "pretrained deepMReye"),
@@ -462,7 +487,11 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--include-tags", action="store_true", help="also score tagged dirs (smoke)")
     ap.add_argument("--html", type=Path, default=Path("results/dashboard/dash_gm_cv.html"))
+    ap.add_argument("--trained", default="A_all_A", help="model dir of the fine-tuned trace")
     args = ap.parse_args(argv)
+    global TRAINED
+    TRAINED = args.trained
+    LABEL.setdefault(TRAINED, "A fine-tuned")
     min_n = load_conservative_config().min_scored_trs
     models = discover_models(args.include_tags)
     if not models:
@@ -515,7 +544,36 @@ def main(argv: list[str] | None = None) -> int:
         + "</div>",
     ]
     s1 = summ.filter((pl.col("pool") == "good") & (pl.col("scope") == "content"))
-    parts += ["<h2>Scores, GOOD test pool, content TRs</h2>", table_html(s1.drop("pool", "scope"))]
+    parts += [
+        "<h2>Scores, GOOD test pool, content TRs</h2>",
+        table_html(s1.drop("pool", "scope", "amp_x", "amp_y", "euc_rescaled_dva")),
+    ]
+    amp = s1.select(
+        "model", "encoding", "n_subjects", "amp_x", "amp_y", "euc_own_dva", "euc_rescaled_dva"
+    )
+    parts += [
+        "<h2>Prediction amplitude</h2>",
+        "<p class='note'><i>amp_x, amp_y</i>: SD of the prediction over SD of the fold's out-of-sample median, per run "
+        "and axis (1 = the label's amplitude; &lt; 1 = compressed towards the centre); per subject the mean over runs, "
+        "then the median over subjects. <i>euc_rescaled_dva</i>: the error against own gaze after stretching each "
+        "run's prediction per axis to the median's SD. It uses no test-subject data, and shows how much of the error is "
+        "amplitude rather than shape. Correlations are unaffected by amplitude.</p>",
+        table_html(amp),
+    ]
+    fig, axs = plt.subplots(1, 2, figsize=(11, 4), constrained_layout=True)
+    for ax, col in zip(axs, ("amp_x", "amp_y"), strict=True):
+        plot_score_strips(
+            {
+                LABEL.get(m, m): np.array(list(good_c(m, col).values()))
+                for m in shown
+                if m != "median" and good_c(m)
+            },
+            ax=ax,
+            ylabel="SD(pred) / SD(median)",
+            title=f"amplitude, {'horizontal' if col == 'amp_x' else 'vertical'} (per subject)",
+        )
+        ax.axhline(1, color="0.5", lw=0.8, ls="--")
+    parts.append(fig_html(fig))
 
     fig, axs = plt.subplots(1, 3, figsize=(15, 4.4), constrained_layout=True)
     plot_score_strips(
