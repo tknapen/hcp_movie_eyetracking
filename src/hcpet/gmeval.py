@@ -248,6 +248,45 @@ def assign_checked_folds(
     raise RuntimeError(f"no fold table passes the checks in {max_tries} draws; last: {last}")
 
 
+def inner_split(
+    good_runs: pl.DataFrame,
+    *,
+    frac: float,
+    seed: int,
+    min_runs_per_movie: int,
+    max_tries: int = 1000,
+) -> tuple[set[str], int]:
+    """Inner-validation subjects drawn from one outer fold's training GOOD subjects.
+
+    ``good_runs`` (``subject, movie``) holds the GOOD runs of the fold's training subjects
+    only. Draws ``round(frac * n_subjects)`` subjects with rng seed ``seed * 10_000 +
+    offset`` for offset = 0, 1, …, and returns the first draw whose GOOD runs give every
+    movie ≥ ``min_runs_per_movie``, with its offset. The caller removes these subjects from
+    the inner training list AND from the inner median, so nothing about them leaks into
+    the labels the inner model learns.
+    """
+    subjects = sorted(set(good_runs["subject"].to_list()))
+    movies = sorted(set(good_runs["movie"].to_list()))
+    n_val = round(frac * len(subjects))
+    if n_val < 1:
+        raise RuntimeError(f"no inner split: {len(subjects)} subjects x {frac} < 1")
+    counts = good_runs.group_by("subject", "movie").len()
+    for offset in range(max_tries):
+        rng = np.random.default_rng(seed * 10_000 + offset)
+        val = {str(s) for s in rng.choice(subjects, size=n_val, replace=False)}
+        per = (
+            counts.filter(pl.col("subject").is_in(sorted(val)))
+            .group_by("movie")
+            .agg(pl.col("len").sum())
+        )
+        got = dict(per.iter_rows())
+        if all(got.get(m, 0) >= min_runs_per_movie for m in movies):
+            return val, offset
+    raise RuntimeError(
+        f"no inner split with >= {min_runs_per_movie} GOOD runs per movie in {max_tries} draws"
+    )
+
+
 def _ok_rows(*arrays: Float[Array, "n 2"], mask: Bool[Array, " n"]) -> Bool[Array, " n"]:
     ok = mask.copy()
     for a in arrays:

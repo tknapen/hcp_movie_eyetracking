@@ -60,6 +60,8 @@ SUBJ = {"subject": pl.String}
 TRAINED = "A_all_A"
 LABEL = {
     "A_all_A": "A fine-tuned",
+    "A_all_R": "R fine-tuned (regime)",
+    "A_all_R@cal": "R fine-tuned, calibrated",
     "pretrained": "pretrained",
     "median": "median (null)",
     "production": "production",
@@ -132,11 +134,22 @@ def table_html(df: pl.DataFrame, digits: int = 3) -> str:
     return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
+CAL = "@cal"  # model-name suffix: the inner-validation-calibrated predictions (pred_cal/)
+
+
+def pred_file(model: str, seed: int, fold: int, subject: str, movie: str) -> Path:
+    """A model's prediction for one test run; ``<model>@cal`` reads its pred_cal/ copy."""
+    base, sub = (model.removesuffix(CAL), "pred_cal") if model.endswith(CAL) else (model, "pred")
+    return ROOT / base / f"seed{seed}" / f"fold{fold}" / sub / f"pred_{subject}_{movie}.npy"
+
+
 def discover_models(include_tags: bool) -> list[str]:
     names = sorted(
         d.name for d in ROOT.iterdir() if d.is_dir() and any(d.glob("seed*/fold*/pred/pred_*.npy"))
     )
-    return [n for n in names if include_tags or n in ("A_all_A", "pretrained")]
+    keep = [n for n in names if include_tags or n in ("A_all_A", "pretrained", TRAINED)]
+    cal = [n + CAL for n in keep if any((ROOT / n).glob("seed*/fold*/pred_cal/pred_*.npy"))]
+    return keep + cal
 
 
 def score_runs(models: list[str], min_n: int) -> pl.DataFrame:
@@ -148,7 +161,7 @@ def score_runs(models: list[str], min_n: int) -> pl.DataFrame:
     seeds_done = {
         int(p.name.removeprefix("seed"))
         for m in models
-        for p in (ROOT / m).glob("seed*")
+        for p in (ROOT / m.removesuffix(CAL)).glob("seed*")
         if any(p.glob("fold*/pred/pred_*.npy"))
     }
     tests = tests.filter(pl.col("seed").is_in(sorted(seeds_done)))
@@ -163,10 +176,7 @@ def score_runs(models: list[str], min_n: int) -> pl.DataFrame:
         own = own_path(s, mv)
         med = np.load(CV / "medians" / "A" / f"seed{seed}" / f"fold{k}" / f"{mv}.npy")
         preds: dict[str, np.ndarray | None] = {
-            m: load_pred(
-                ROOT / m / f"seed{seed}" / f"fold{k}" / "pred" / f"pred_{s}_{mv}.npy", NTR[mv]
-            )
-            for m in models
+            m: load_pred(pred_file(m, seed, k, s, mv), NTR[mv]) for m in models
         }
         preds["median"] = med
         preds["production"] = prod_pred(s, mv) if t["prod_fair"] else None
@@ -374,10 +384,7 @@ def offline_validation(runs: pl.DataFrame, models: list[str], min_n: int) -> pl.
             for m in models:
                 ps = []
                 for s, k in t.select("subject", "fold").iter_rows():
-                    p = load_pred(
-                        ROOT / m / f"seed{seed}" / f"fold{k}" / "pred" / f"pred_{s}_{mv}.npy",
-                        NTR[mv],
-                    )
+                    p = load_pred(pred_file(m, seed, k, s, mv), NTR[mv])
                     if p is not None:
                         ps.append(p - np.nanmedian(p, 0))
                 row[f"r_off_group_{m}"] = (

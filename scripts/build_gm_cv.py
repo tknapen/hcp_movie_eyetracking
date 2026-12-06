@@ -18,6 +18,13 @@ Writes, under data/generated/gm_cv/:
                            box, label (absolute paths)
   test_runs/seed<s>/fold<k>.csv   every placed run of the fold's held-out subjects
   fold_support.tsv         per seed x fold x movie: contributors, min support, labelled TRs
+  inner/seed<s>/fold<k>/   the inner split of fold k's TRAINING subjects (stage 2, model
+                           selection without the outer test): split.tsv (subject, role),
+                           median/ + labels/ (GOOD median WITHOUT the outer test AND the
+                           inner-validation subjects), train.csv (inner training runs, those
+                           labels), val.csv (inner-validation GOOD runs + own/null/content npy)
+  own/<subject>_<MOVIE>.npy      own conservative path [n_TR, 2] of every inner-val run
+  content/<MOVIE>.npy            movie-content TR mask [n_TR] bool
 
 Fold k's median never sees a run of a fold-k subject (any movie), and fold k's training
 list never holds a fold-k subject's MRI: both are asserted.
@@ -34,9 +41,10 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
+from hcpet import segments
 from hcpet.config import load_conservative_config, load_qa_config
 from hcpet.conservative import center_run, group_median_path, replicate_label
-from hcpet.gmeval import assign_checked_folds, classify_runs
+from hcpet.gmeval import assign_checked_folds, classify_runs, inner_split
 
 GEN = Path("data/generated")
 GM = GEN / "gm"
@@ -50,6 +58,8 @@ TRACE = "A"
 K = 5
 SEEDS = (0, 1)
 MIN_TEST_RUNS_PER_MOVIE = 5
+INNER_FRAC = 0.2  # share of a fold's training GOOD subjects held out for inner validation
+MIN_INNER_RUNS_PER_MOVIE = 3
 SUBJ = {"subject": pl.String}
 STAGE_A_COLS = (
     "subject",
@@ -171,6 +181,83 @@ def build_fold(
     return support
 
 
+def build_inner(
+    runs: pl.DataFrame,
+    placed: pl.DataFrame,
+    held: set[str],
+    seed: int,
+    k: int,
+    *,
+    min_contrib: int,
+) -> list[dict[str, object]]:
+    """Inner split of fold k's training subjects: median, labels, train/val lists."""
+    sub = OUT / "inner" / f"seed{seed}" / f"fold{k}"
+    good_train = runs.filter(pl.col("pool_good") & ~pl.col("subject").is_in(sorted(held))).select(
+        "subject", "movie", "encoding"
+    )
+    val, offset = inner_split(
+        good_train,
+        frac=INNER_FRAC,
+        seed=1000 + 10 * seed + k,
+        min_runs_per_movie=MIN_INNER_RUNS_PER_MOVIE,
+    )
+    if val & held:
+        raise SystemExit(f"LEAK inner seed{seed}/fold{k}: outer test subjects in inner val")
+    out_set = held | val
+    support = build_fold(
+        runs,
+        out_set,
+        sub / "median",
+        sub / "labels",
+        min_contrib=min_contrib,
+        tag={"trace": TRACE, "seed": seed, "fold": f"inner{k}", "n_held": len(out_set)},
+    )
+    train = run_list(placed, out_set, keep=False, label_dir=sub / "labels")
+    if set(train["subject"]) & out_set:
+        raise SystemExit(f"LEAK inner seed{seed}/fold{k}: held subjects in the inner train list")
+    train.write_csv(sub / "train.csv")
+    (OUT / "own").mkdir(exist_ok=True)
+    (OUT / "content").mkdir(exist_ok=True)
+    for mv, n in NTR.items():
+        # always rewritten (small): a stale copy would score inner validation against old data
+        cpath = OUT / "content" / f"{mv}.npy"
+        np.save(cpath, segments.content_tr_mask(segments.build_segment_table(mv, n)).to_numpy())
+    vrows = []
+    for r in (
+        good_train.filter(pl.col("subject").is_in(sorted(val)))
+        .sort("subject", "movie")
+        .iter_rows(named=True)
+    ):
+        s, mv = r["subject"], r["movie"]
+        own = OUT / "own" / f"{s}_{mv}.npy"
+        np.save(own, stack(mv, [s])[0])
+        vrows.append(
+            {
+                "subject": s,
+                "movie": mv,
+                "encoding": r["encoding"],
+                "box": box_path(s, mv, r["encoding"]),
+                "label": "",
+                "own": str(own.resolve()),
+                "null": str((sub / "median" / f"{mv}.npy").resolve()),
+                "content": str((OUT / "content" / f"{mv}.npy").resolve()),
+            }
+        )
+    pl.DataFrame(vrows).write_csv(sub / "val.csv")
+    roles = [{"subject": s, "role": "inner_val"} for s in sorted(val)] + [
+        {"subject": s, "role": "inner_train"} for s in sorted(set(train["subject"]))
+    ]
+    pl.DataFrame(roles).with_columns(pl.lit(offset).alias("seed_offset")).write_csv(
+        sub / "split.tsv", separator="\t"
+    )
+    print(
+        f"  inner seed {seed} fold {k}: val subjects {len(val)} ({len(vrows)} GOOD runs), "
+        f"inner train runs {train.height}, offset {offset}",
+        flush=True,
+    )
+    return support
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--force", action="store_true", help="rewrite the frozen folds.tsv")
@@ -262,6 +349,7 @@ def main(argv: list[str] | None = None) -> int:
             (OUT / "test_runs" / f"seed{seed}").mkdir(parents=True, exist_ok=True)
             train.write_csv(OUT / "train_runs" / f"seed{seed}" / f"fold{k}_all.csv")
             test.write_csv(OUT / "test_runs" / f"seed{seed}" / f"fold{k}.csv")
+            support += build_inner(runs, placed, held, seed, k, min_contrib=params.min_contrib)
             good = test_rows.filter(
                 (pl.col("seed") == seed) & (pl.col("fold") == k) & pl.col("pool_good")
             )

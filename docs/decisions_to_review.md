@@ -88,6 +88,19 @@ Diagnosis (`docs/superpowers/plans/2026-12-06-gm-training-regime.md`):
 - Leave-one-movie-out check (2c) against a decoder that learns movie time rather than the eye?
 - Post-hoc amplitude calibration from inner-validation subjects (fixes dva, not r). OK?
 
+**PI answered (2026-12-06):** *"Yeah move the data to ram. I want to follow your recommended
+regime for the next iteration"*, then *"yes agreed on the entire proposal"*. So all four
+points above are approved:
+- the in-RAM loader;
+- arm R (the regime);
+- stage 2a on fold 0's inner split (a0–a4);
+- per-fold best checkpoint on the inner split;
+- 2c (leave one movie out);
+- inner-validation calibration.
+
+The inner split is 20 % of each fold's training subjects, with at least 3 GOOD runs per movie
+(`gmeval.inner_split`, `gm_cv/inner/`). Runner: `bash scripts/stageB_gm_pipeline.sh stage2a`.
+
 ## ★★19. Phase-2 CV narrowed to two in-scanner traces (2026-12-05) — PI decided
 The PI answered ★★18: *"None, we'll stay with GOOD. We can use the general correspondence
 with the offline data as a validation but we'll keep everything based on in-scanner data."*

@@ -8,6 +8,10 @@
 #        ARM = A | B | pretrained   FOLD = 0..4 | all | cv (= 0 1 2 3 4)
 #   bash scripts/stageB_gm_pipeline.sh score                    scores + dash_gm_cv.html
 #   bash scripts/stageB_gm_pipeline.sh stage1                   smoke, pretrained x5, A x5, score
+#   bash scripts/stageB_gm_pipeline.sh stage2a                  regime checks on fold 0's inner split
+#   bash scripts/stageB_gm_pipeline.sh stage2b [SEED]           arm R on all 5 folds, then score
+#   (train ... [STEPS] [TAG] [TRAINER FLAGS...] passes extra flags to stageB_gm_train.py,
+#    e.g. --inner --loader ram --flip-y --lr 6e-5 --epochs 5; flags need a TAG)
 #
 # Idempotent: a fold is retrained only when its fingerprint (labels, run lists, arm, steps,
 # seed, weights) differs from the one in its TRAIN.done.
@@ -83,13 +87,27 @@ labels_dir() {  # seed fold
   if [ "$2" = all ]; then echo "$CV/labels/A/all"; else echo "$CV/labels/A/seed$1/fold$2"; fi
 }
 
-fingerprint() {  # arm seed fold steps
-  local arm=$1 seed=$2 fold=$3 steps=$4 tr tst labels
+is_inner() {  # arm extra...: does this run train on the inner split?
+  local arm=$1; shift
+  case " $* " in *" --no-inner "*) return 1 ;; *" --inner "*) return 0 ;; esac
+  [ "$arm" = R ]
+}
+
+fingerprint() {  # arm seed fold steps extra...
+  local arm=$1 seed=$2 fold=$3 steps=$4 tr tst labels inner=""
+  shift 4
   read -r tr tst <<<"$(lists "$seed" "$fold")"
   labels=$(cat "$(labels_dir "$seed" "$fold")"/*.npy 2>/dev/null | cksum | cut -d' ' -f1)
-  printf 'trace=A epi=all arm=%s seed=%s fold=%s steps=%s labels=%s train=%s test=%s weights=%s' \
+  if is_inner "$arm" "$@"; then
+    local d="$CV/inner/seed$seed/fold$fold"
+    inner=" inner_train=$(cksum < "$d/train.csv" | cut -d' ' -f1) inner_val=$(cksum < "$d/val.csv" | cut -d' ' -f1)"
+    inner+=" inner_labels=$(cat "$d"/labels/*.npy | cksum | cut -d' ' -f1)"
+    inner+=" trainer=$(cksum < scripts/stageB_gm_train.py | cut -d' ' -f1)"
+  fi
+  printf 'trace=A epi=all arm=%s seed=%s fold=%s steps=%s labels=%s train=%s test=%s weights=%s extra=[%s]%s' \
     "$arm" "$seed" "$fold" "${steps:-default}" "$labels" \
-    "$(cksum < "$tr" | cut -d' ' -f1)" "$(cksum < "$tst" | cut -d' ' -f1)" "$(basename "$WEIGHTS")"
+    "$(cksum < "$tr" | cut -d' ' -f1)" "$(cksum < "$tst" | cut -d' ' -f1)" "$(basename "$WEIGHTS")" \
+    "$*" "$inner"
 }
 
 out_dir() {  # arm seed fold tag
@@ -98,11 +116,12 @@ out_dir() {  # arm seed fold tag
   echo "$OUT/$name${4:+_$4}/seed$2/fold$3"
 }
 
-train_one() {  # arm seed fold [steps] [tag]
+train_one() {  # arm seed fold [steps] [tag] [trainer flags...]
   local arm=$1 seed=$2 fold=$3 steps=${4:-} tag=${5:-} dir fp gpu rc
+  shift $(( $# < 5 ? $# : 5 ))
   dir=$(out_dir "$arm" "$seed" "$fold" "$tag")
   [ -f "$(lists "$seed" "$fold" | cut -d' ' -f2)" ] || { echo "FATAL: run 'build' first"; return 1; }
-  fp=$(fingerprint "$arm" "$seed" "$fold" "$steps")
+  fp=$(fingerprint "$arm" "$seed" "$fold" "$steps" "$@")
   if [ -f "$dir/TRAIN.done" ] && [ "$(cat "$dir/TRAIN.done")" = "$fp" ] \
      && [ -n "$(ls "$dir"/pred/pred_*.npy 2>/dev/null | head -1)" ]; then
     echo "-- $arm seed $seed fold $fold: already done on these inputs — skipping"
@@ -111,27 +130,42 @@ train_one() {  # arm seed fold [steps] [tag]
   gpu=$(pick_gpu) || return 1
   # An empty value would set CUDA_VISIBLE_DEVICES="" and silently train on CPU for days.
   [[ "$gpu" =~ ^GPU- ]] || { echo "FATAL: no usable GPU ('$gpu')"; return 1; }
-  echo "-- $arm seed $seed fold $fold on $gpu (steps=${steps:-arm default}) — $(date) --"
+  echo "-- $arm${tag:+ [$tag]} seed $seed fold $fold on $gpu (steps=${steps:-arm default}${*:+ $*}) — $(date) --"
   # Grow GPU memory on demand instead of TF grabbing the whole card: the node is shared.
   TF_FORCE_GPU_ALLOW_GROWTH=true CUDA_VISIBLE_DEVICES="$gpu" pixi run -e deepmreye python scripts/stageB_gm_train.py \
-    --arm "$arm" --seed "$seed" --fold "$fold" ${steps:+--steps "$steps"} ${tag:+--tag "$tag"}
+    --arm "$arm" --seed "$seed" --fold "$fold" ${steps:+--steps "$steps"} ${tag:+--tag "$tag"} "$@"
   rc=$?
-  [ "$rc" -eq 0 ] || { echo "   $arm seed $seed fold $fold FAILED (rc=$rc)"; return 1; }
+  [ "$rc" -eq 0 ] || { echo "   $arm${tag:+ [$tag]} seed $seed fold $fold FAILED (rc=$rc)"; return 1; }
   printf '%s' "$fp" > "$dir/TRAIN.done"
-  echo "-- $arm seed $seed fold $fold done — $(date) --"
+  echo "-- $arm${tag:+ [$tag]} seed $seed fold $fold done — $(date) --"
 }
 
 case "${1:-}" in
   build) uv run python scripts/build_gm_cv.py ;;
   train)
     arm=${2:?arm}; seed=${3:?seed}; fold=${4:?fold}; steps=${5:-}; tag=${6:-}
+    shift $(( $# < 6 ? $# : 6 ))
     if [ "$fold" = cv ]; then folds="0 1 2 3 4"; else folds=$fold; fi
-    for f in $folds; do train_one "$arm" "$seed" "$f" "$steps" "$tag" || exit 1; done ;;
+    for f in $folds; do train_one "$arm" "$seed" "$f" "$steps" "$tag" "$@" || exit 1; done ;;
   score) uv run python scripts/score_gm_cv.py ;;
   stage1)
     train_one A 0 0 200 smoke || exit 1
     for f in 0 1 2 3 4; do train_one pretrained 0 "$f" || exit 1; done
     for f in 0 1 2 3 4; do train_one A 0 "$f" || exit 1; done
     uv run python scripts/score_gm_cv.py ;;
-  *) sed -n '2,20p' "$0"; exit 2 ;;
+  stage2a)
+    # docs/superpowers/plans/2026-12-06-gm-training-regime.md §5: fold 0, decided on its
+    # INNER split only (the outer test runs are predicted but not looked at for the choice).
+    A5="--inner --loader ram --epochs 5 --steps 1000"  # = arm A's 1 x 5000 at constant lr
+    train_one R 0 0 "" "" || exit 1                                         # a2: the regime
+    train_one A 0 0 "" inner_flip $A5 --flip-y || exit 1                    # a1: A + y flip
+    train_one R 0 0 "" noflip --no-flip-y || exit 1                         # a4: regime, no flip
+    train_one R 0 0 "" lr6e-5 --lr 6e-5 || exit 1                           # a3: higher lr
+    train_one A 0 0 "" inner $A5 || exit 1                                  # a0: stage-1 A, inner
+    uv run python scripts/summarize_gm_val.py --seed 0 --fold 0 ;;
+  stage2b)
+    seed=${2:-0}
+    for f in 0 1 2 3 4; do train_one R "$seed" "$f" || exit 1; done
+    uv run python scripts/score_gm_cv.py --trained A_all_R ;;
+  *) sed -n '2,25p' "$0"; exit 2 ;;
 esac

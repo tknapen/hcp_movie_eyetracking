@@ -14,6 +14,7 @@ from hcpet.gmeval import (
     fisher_mean,
     fold_checks,
     fold_table,
+    inner_split,
     paired_wilcoxon,
     partial_r,
     pearson_finite,
@@ -246,3 +247,33 @@ def test_paired_wilcoxon_uses_only_shared_finite_subjects():
     assert res["n"] == 3.0
     assert res["median_diff"] == pytest.approx(0.4)
     assert res["rank_biserial"] == pytest.approx(1.0)
+
+
+def _good_runs(n_subj: int) -> pl.DataFrame:
+    rows = []
+    for i in range(n_subj):
+        for j, (mv, enc) in enumerate(
+            (("MOVIE1", "AP"), ("MOVIE2", "PA"), ("MOVIE3", "PA"), ("MOVIE4", "AP"))
+        ):
+            if (i + j) % 5:  # not every subject has every movie, but each has some
+                rows.append({"subject": f"s{i:03d}", "movie": mv, "encoding": enc})
+    return pl.DataFrame(rows)
+
+
+def test_inner_split_is_deterministic_sized_and_covers_every_movie():
+    good = _good_runs(60)
+    subjects = sorted(set(good["subject"]))
+    val, offset = inner_split(good, frac=0.2, seed=7, min_runs_per_movie=3)
+    assert len(val) == 12  # round(0.2 * 60)
+    assert val <= set(subjects)
+    assert inner_split(good, frac=0.2, seed=7, min_runs_per_movie=3) == (val, offset)
+    v = good.filter(pl.col("subject").is_in(sorted(val)))
+    assert all(
+        v.filter(pl.col("movie") == m).height >= 3 for m in ("MOVIE1", "MOVIE2", "MOVIE3", "MOVIE4")
+    )
+    assert inner_split(good, frac=0.2, seed=8, min_runs_per_movie=3)[0] != val
+
+
+def test_inner_split_refuses_an_impossible_constraint():
+    with pytest.raises(RuntimeError, match="no inner split"):
+        inner_split(_good_runs(5), frac=0.2, seed=0, min_runs_per_movie=3, max_tries=20)
