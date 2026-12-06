@@ -444,6 +444,55 @@ design.
 
 The CV plan (`docs/superpowers/plans/2026-12-05-gm-phase2-cv-design.md`) is revised to match: 2 traces, ≈ 45 fits, ≈ 20–40 GPU-h.
 
+## The PI's decisions (2026-12-06, seventh round)
+
+> 1. Yes, only GOOD 2. That's fine 3. What do you mean? Let's see when we get there
+> 4. Yeah go ahead. Make sure to select the right gpu since I'm also running other stuff on
+> one of the gpus
+
+| Decision | Effect |
+|---|---|
+| **Only GOOD** as a training label. | Trace A alone is trained; U leaves the grid with B and C. The CV now tests whether A beats its nulls (median-as-prediction, pretrained, production) rather than comparing traces. |
+| GOOD's selection on the offline C̄ is fine. | The GOOD test pool is unchanged. |
+| Tie-break moot. | — |
+| **CV stage 1 approved**, on the right GPU. | `stageB_gm_pipeline.sh stage1`: smoke (200 steps), pretrained × 5 folds, A × 5 folds (seed 0), then the scorer. The GPU picker pins an idle GPU by UUID. |
+
 ## Phase 2
 
-_Not started; waits for the PI's sign-off on Phase 1._
+Stage 1 started 2026-12-06 19:41 (`logs/stageB_gm_stage1_20261206_194157.log`). It finished at 22:48 on
+GPU 1 (the picker's idle choice), about 3 h in all. Each A fold took 12–23 min to fit once the npz
+moved to node-local NVMe (`/scratch`): 0.14–0.26 s/step, against 1.63 s/step from NFS.
+
+### Stage 1 results (5 folds, seed 0, arm A = Nau et al. 2025 schedule)
+
+GOOD test pool (76 subjects, 193 runs), content TRs, prediction vs each subject's own gaze;
+per-subject Fisher-z means; paired Wilcoxon over subjects. Dashboard: `results/dashboard/dash_gm_cv.html`;
+report (private artifact): https://claude.ai/artifact/K7wrdFyQKYUBXSMHV4Sjyr.
+
+| Model | r own (all) | AP | PA | Error (dva) | Resid r | Amplitude x / y |
+|---|---|---|---|---|---|---|
+| median as prediction (null) | 0.699 | 0.697 | 0.709 | 1.43 | — | 1 / 1 |
+| **A fine-tuned** | **0.611** | 0.722 | 0.500 | 2.49 | 0.30 | 0.46 / 0.23 |
+| pretrained deepMReye | 0.135 | 0.063 | 0.186 | 3.10 | 0.22 | 0.74 / 1.05 |
+| production (28 fair subjects) | 0.739 | 0.805 | 0.676 | 1.98 | 0.53 | 0.93 / 0.95 |
+
+- **Verdict (pre-registered): A does NOT beat the median null.** Δr −0.082 [−0.114, −0.049],
+  p = 9e-10, n = 76. On AP alone it is level (+0.028 [−0.003, +0.045], p = 0.15). PA carries
+  the loss (−0.21).
+- **A beats pretrained deepMReye:** Δr +0.464, p = 4e-14.
+- **The release gate fails** against production on AP, PA and all (Δ −0.06, −0.15, −0.10; n = 24–28).
+- The folds agree: A's median r is 0.61–0.63 in every fold.
+- **Offline validation:** the median of A's decoded paths over held-out subjects correlates
+  0.78–0.83 with the offline median, against 0.87–0.91 for the own-gaze median and 0.02–0.31
+  for pretrained. No flag.
+
+**Why** (`docs/superpowers/plans/2026-12-06-gm-training-regime.md`):
+- Pretrained deepMReye's y is inverted relative to our +y-up labels. On AP runs its slope on own
+  gaze is −0.54 for y and +0.59 for x.
+- 5000 steps × lr 2e-6 moves the weights by only about 1–2 %, so A keeps part of the inverted y
+  mapping (y slope +0.12 AP / +0.06 PA) and learns little for the PA eye boxes.
+- Pretrained deepMReye with y negated, and no training at all, already matches the null on AP
+  (0.74 vs 0.70, p = 0.35).
+- Stage 2 proposal: align y at init, peak lr 2e-5 with warm-up + cosine decay, about 20k steps
+  with per-fold inner-validation early stopping, dropout 0.1, EMA, inner-validation calibration,
+  in-RAM loading, and a leave-one-movie-out shortcut check. It waits for the PI.

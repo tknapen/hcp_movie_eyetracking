@@ -4,6 +4,8 @@
 
 **Status:** design + task plan, 2026-12-05, **revised the same day after the PI's sixth round** (§0): everything is based on in-scanner data, and the offline data serve only as validation. It **revises** `2026-12-04-gm-phase2-training.md` (the "old plan"); the old plan's trainer, scorer and orchestration are reused, and §9 lists what changes. Phase 2 still starts only after the PI signs off Phase 1.
 
+> **Seventh round (2026-12-06), narrows this further:** *"Yes, only GOOD"*. Only trace **A** is trained; trace U is dropped, so the A-vs-U comparison below (§1, §5, §7) is not run. The CV asks whether A beats the median-as-prediction null, pretrained deepMReye and production on the GOOD test pool. Stage 1 (seed 0, five folds) was approved and launched the same day. The sections below are kept as designed; read "A vs U" as "A vs its nulls".
+
 **Goal:** Decide, with leakage-free paired cross-validation, which of two in-scanner population-median gaze traces (A: GOOD runs; U: every usable run) makes the better deepMReye training label. Every model is trained on a population median and tested on held-out subjects' **own** GOOD in-scanner gaze. The offline median is a validation reference only.
 
 **Architecture:**

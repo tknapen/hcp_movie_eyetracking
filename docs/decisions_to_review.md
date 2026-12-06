@@ -24,6 +24,11 @@ deepMReye's pretrained x/y sign convention is undocumented; I kept our +y-up lab
 +0.87** — a strong *positive* correlation is impossible under a flipped sign (that gives
 −0.87). So **+y is validated, no action needed**. The remaining lever is training power (scale
 to 58 subjects). → `dash_labelsign`.
+**Correction (2026-12-06):** that evidence comes from a *fine-tuned* model, which follows the
+labels' sign whatever the pretrained convention. So it confirms our labels (+y up), not the
+pretrained model. Scored directly, **pretrained `datasets_1to6` has y inverted** relative to our
+labels (AP: y slope −0.54, r −0.69; x +0.59, r +0.79). This hurts low-lr fine-tuning (★★20).
+Stage 2 proposes negating the pretrained y output at init.
 
 ## ★4. GOOD requires `corr_to_normative ≥ 0.50` on **both** axes
 I gated on x AND y. Vertical is the limiter (median corr_y 0.63 < corr_x 0.67); **all 14**
@@ -64,6 +69,25 @@ tol 5 ms. Plan-derived, not tuned to this data. **Reflect:** any you want revisi
 *Added on restart (2026-08-20), from the July production phase — details in
 `stageB_production.md`:*
 
+## ★★20. CV stage 1: arm A loses to the median null; the training regime is the cause (2026-12-06)
+5 folds, seed 0, 76 GOOD subjects, prediction vs own gaze. **A r 0.611 vs median null 0.699
+(Δ −0.082, p = 9e-10): does not beat the null.** It is level on AP (+0.028, p = 0.15) and loses on
+PA (−0.21). It beats pretrained (+0.46) and fails the gate vs production (0.65 vs 0.74, n = 28).
+Report: https://claude.ai/artifact/K7wrdFyQKYUBXSMHV4Sjyr · `dash_gm_cv.html`.
+
+Diagnosis (`docs/superpowers/plans/2026-12-06-gm-training-regime.md`):
+- the pretrained head's y is inverted relative to our labels (AP slope −0.54); see the ★3 correction;
+- 5000 × 2e-6 barely moves the weights (about 1–2 %);
+- PA needs real learning (production reached it at 15k steps, lr 2e-5).
+
+**Reflect / decide:**
+- Approve stage 2a? It runs on fold 0 with an inner split: the y flip; lr 2e-5 vs 6e-5 over 20k
+  steps; and the flip vs no flip at a real lr. About 2–5 GPU-h on one T4.
+- Settings chosen on an inner split of the training subjects, with per-fold early stopping,
+  and fold 0's outer test reported as the fully clean estimate. OK?
+- Leave-one-movie-out check (2c) against a decoder that learns movie time rather than the eye?
+- Post-hoc amplitude calibration from inner-validation subjects (fixes dva, not r). OK?
+
 ## ★★19. Phase-2 CV narrowed to two in-scanner traces (2026-12-05) — PI decided
 The PI answered ★★18: *"None, we'll stay with GOOD. We can use the general correspondence
 with the offline data as a validation but we'll keep everything based on in-scanner data."*
@@ -80,6 +104,17 @@ with the offline data as a validation but we'll keep everything based on in-scan
   data validating the test gaze. OK, or should GOOD drop that criterion?
 - Tie-break: A (your round-2 "GOOD-only signal") if A and U are indistinguishable. OK?
 - Approve CV stage 1 (≈ 6–12 GPU-h)?
+
+**PI answers (2026-12-06, seventh round):** *"1. Yes, only GOOD 2. That's fine 3. What do you
+mean? Let's see when we get there 4. Yeah go ahead. Make sure to select the right gpu since
+I'm also running other stuff on one of the gpus"*
+- 1 → train **only trace A** (the in-scanner GOOD median). U leaves the grid too, so the CV
+  no longer compares traces: it asks whether A beats its nulls.
+- 2 → GOOD keeps its r ≥ 0.5 criterion against the offline C̄; the test pool is unchanged.
+- 3 → the A-vs-U tie-break is moot (no U).
+- 4 → stage 1 approved and launched 2026-12-06 19:41. The pipeline picks an idle GPU by
+  UUID (no foreign compute process, ≥ 10 GB free) and pins it, so it never shares the GPU
+  running the PI's other job.
 
 ## ★★18. The offline experiment as a selection target: trace D and an offline-matched test pool (2026-12-05)
 Per the PI's fifth round (docs/stageB_groupmedian.md):
