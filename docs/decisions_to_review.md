@@ -69,6 +69,31 @@ tol 5 ms. Plan-derived, not tuned to this data. **Reflect:** any you want revisi
 *Added on restart (2026-08-20), from the July production phase — details in
 `stageB_production.md`:*
 
+## ★★22. Stage 2b: R ties the median null; it wins on AP and loses on PA (2026-12-07)
+5 folds, seed 0, 76 outer test subjects. Details in `stageB_groupmedian.md` and `dash_gm_cv.html`.
+- **Pre-registered verdict:** R does not beat the null over all subjects (Δr +0.001, p = 0.39).
+- It beats pretrained deepMReye by +0.56 and loses to production by 0.03 (release gate: FAIL).
+- **AP:** +0.080 over the null (82 % of subjects, p = 2e-6). That matches production's gain over
+  the null on the same subjects (+0.077).
+- **PA:** −0.059 (15 % of subjects better). Production also falls short on PA (−0.032).
+- Every fold shows the same signs.
+- PA predictions keep individual information (partial r 0.45 given the median). What they lack is
+  a clean shared component.
+
+**Judgment calls:**
+- **I treat the all-subject tie as the verdict.** I don't count AP as a pass: the encoding split
+  was a secondary scope, not the gate.
+- **I let the approved chain run on** (2c, then 2b seed 1).
+- **A free check once seed 1 lands.** Seed 1 uses a different split, so each subject gets a
+  second held-out model. Averaging the two predictions is a legitimate two-model ensemble, which
+  might sharpen the shared component that PA lacks.
+
+**Reflect:**
+- PA is the bottleneck for both label types. Is it worth another round of PA box placement, or
+  per-encoding models?
+- Is the use case for the group-median decoder, rest data, served well enough by AP-level
+  accuracy?
+
 ## ★★21. Stage 2a: the regime fixes most of the gap; 2b runs R at lr 6e-5 (2026-12-07)
 Fold 0, inner split (12 subjects), scored against own gaze. Details in `stageB_groupmedian.md`
 and `dash_gm_stage2a.html`.

@@ -559,3 +559,61 @@ So 2b goes ahead.
 - Fold 0 of 2b is a3 itself, reused through its fingerprint.
 - The order is 2b seed 0 (folds 1–4) → 2c (leave one movie out, fold 0, 4 fits;
   `scripts/build_gm_lomo.py`, `scripts/score_gm_lomo.py`) → 2b seed 1.
+
+### Stage 2b results (5 folds, seed 0; 2026-12-07)
+
+R at lr 6e-5. Each fold stops early on its own inner split; the best steps were 18k, 14k, 20k,
+14k and 20k for folds 0–4, about 55 min per fit. Scoring uses the outer test subjects (76),
+their GOOD runs only and content TRs. r is Fisher-z averaged per subject, then the median is
+taken over subjects. Dashboard: `results/dashboard/dash_gm_cv.html`.
+
+| Model | All (76) | AP (61) | PA (71) | Amplitude x / y |
+|---|---|---|---|---|
+| fold median (null) | 0.699 | 0.697 | 0.709 | 1 / 1 |
+| **R, lr 6e-5** | 0.695 | **0.779** | 0.640 | 0.56 / 0.39 |
+| R, calibrated | 0.695 | 0.779 | 0.640 | 1.18 / 1.27 |
+| stage-1 A | 0.611 | 0.722 | 0.500 | 0.46 / 0.23 |
+| pretrained | 0.135 | 0.063 | 0.186 | 0.74 / 1.05 |
+| production (fair subjects only: 28 / 24 / 25) | 0.739 | 0.805 | 0.676 | 0.93 / 0.95 |
+
+R vs the null, paired over subjects (Wilcoxon):
+
+| Scope | n | Median Δr | Subjects better | p |
+|---|---|---|---|---|
+| All | 76 | +0.001 | 50 % | 0.39 |
+| AP | 61 | **+0.080** | 82 % | 2e-6 |
+| PA | 71 | **−0.059** | 15 % | 4e-9 |
+| Fold 0 alone (the clean estimate), all | 16 | −0.010 | 44 % | 0.63 |
+| Fold 0 alone, AP | 13 | +0.039 | 77 % | 0.07 |
+| Fold 0 alone, PA | 15 | −0.049 | 13 % | 0.004 |
+
+The sign is the same in every fold: AP +0.07 to +0.09, PA −0.05 to −0.11.
+
+On the subjects production never trained on:
+- R vs production: AP −0.025 (p = 0.014, n = 24), PA −0.046 (p = 0.0004, n = 25), all −0.029
+  (p = 0.001, n = 28).
+- Production vs the null: AP +0.077 (p = 0.002), PA −0.032 (p = 0.07), all +0.041 (p = 0.27).
+- R vs the null on the same subjects: AP +0.079, PA −0.057.
+
+Partial correlation with own gaze, controlling for the fold median: R 0.59 on AP and 0.45 on PA;
+production 0.62 and 0.47; stage-1 A 0.53 and 0.33. R's predictions correlate more with each
+subject's own gaze than with the median it was trained on: 0.78 vs 0.64 on AP, 0.64 vs 0.53 on PA.
+
+What this shows:
+- **The pre-registered verdict.**
+  - R does not beat the median null over all subjects (+0.001, p = 0.39).
+  - It beats pretrained deepMReye by +0.56 (p = 4e-14).
+  - It fails the release gate against production (−0.03).
+- **The tie averages a clear AP win and a clear PA loss.** Both hold in all five folds.
+- **On AP, median labels add as much over the null as own-gaze labels** (+0.079 vs +0.077 on the
+  same 24 subjects). Paired, production is still 0.025 better.
+- **On PA, production does not beat the null either** (−0.032). PA is limited more by its eye
+  data than by the labels.
+- **PA predictions still carry individual information.** The partial r is 0.45. What PA
+  predictions lack is a clean copy of the shared, stimulus-driven component: they correlate only
+  0.53 with the median.
+- **The decoder reads the eyes, not the movie's timeline.** On held-out subjects it tracks their
+  own gaze better than its own training target. Stage 2c tests this directly on unseen movies.
+- **Calibration restores amplitude but does not lower the error.** The x and y amplitudes go
+  from 0.56 / 0.39 to 1.18 / 1.27 of the median's. The centred Euclidean error goes from 2.28 to
+  2.39 dva overall (PA: 2.43 → 2.39). r is unchanged by construction.
