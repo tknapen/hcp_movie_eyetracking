@@ -11,6 +11,7 @@
 #   bash scripts/stageB_gm_pipeline.sh stage2a                  regime checks on fold 0's inner split
 #   bash scripts/stageB_gm_pipeline.sh stage2b [SEED]           the 2a winner (R, lr 6e-5) on 5 folds, score
 #   bash scripts/stageB_gm_pipeline.sh stage2c                  leave-one-movie-out fits on fold 0, score
+#   bash scripts/stageB_gm_pipeline.sh stage2d                  per-encoding check on fold 0's inner split
 #   (train ... [STEPS] [TAG] [TRAINER FLAGS...] passes extra flags to stageB_gm_train.py,
 #    e.g. --inner --loader ram --flip-y --lr 6e-5 --epochs 5; flags need a TAG)
 #
@@ -105,6 +106,12 @@ fingerprint() {  # arm seed fold steps extra...
     inner+=" inner_labels=$(cat "$d"/labels/*.npy 2>/dev/null | cksum | cut -d' ' -f1)"
     inner+=" trainer=$(cksum < scripts/stageB_gm_train.py | cut -d' ' -f1)"
   fi
+  local a prev="" init=""
+  for a in "$@"; do  # a fine-tune's starting checkpoint is an input too: hash its content
+    [ "$prev" = --init-weights ] && init=" init=$(cksum < "$a" | cut -d' ' -f1)"
+    prev=$a
+  done
+  inner+=$init
   printf 'trace=A epi=all arm=%s seed=%s fold=%s steps=%s labels=%s train=%s test=%s weights=%s extra=[%s]%s' \
     "$arm" "$seed" "$fold" "${steps:-default}" "$labels" \
     "$(cksum < "$tr" | cut -d' ' -f1)" "$(cksum < "$tst" | cut -d' ' -f1)" "$(basename "$WEIGHTS")" \
@@ -178,5 +185,21 @@ case "${1:-}" in
       ( CV="data/generated/gm_cv_lomo/$mv"; train_one R 0 0 "" "lr6e-5_lomo_$mv" --lr 6e-5 ) || exit 1
     done
     uv run python scripts/score_gm_lomo.py --ref A_all_R_lr6e-5 --seed 0 --fold 0 ;;
+  stage2d)
+    # Per-encoding check (PI round 9, 2026-12-07; decisions_to_review ★★23). Fold 0, inner
+    # split, decided on the inner-validation PA subjects only (scripts/compare_gm_val.py):
+    #   d1 PAonly  R at lr 6e-5 on PA runs only, checkpoint picked on PA
+    #   d2 PAft    a3's fold-0 checkpoint + 6k steps on PA runs only (lr 2e-5), picked on PA
+    #   d3 ALLft   the control for d2: the same 6k steps on all runs, picked on all
+    INIT=data/generated/stageB_gm/A_all_R_lr6e-5/seed0/fold0/model_inference.weights.h5
+    FT="--no-flip-y --init-weights $INIT --lr 2e-5 --epochs 3"
+    train_one R 0 0 "" PAonly --lr 6e-5 --train-encoding PA --select PA || exit 1
+    train_one R 0 0 "" PAft $FT --train-encoding PA --select PA || exit 1
+    train_one R 0 0 "" ALLft $FT || exit 1
+    uv run python scripts/summarize_gm_val.py --seed 0 --fold 0 || exit 1
+    for enc in PA AP all; do
+      uv run python scripts/compare_gm_val.py --ref A_all_R_lr6e-5 \
+        --models A_all_R_PAonly A_all_R_PAft A_all_R_ALLft --encoding "$enc" || exit 1
+    done ;;
   *) sed -n '2,25p' "$0"; exit 2 ;;
 esac

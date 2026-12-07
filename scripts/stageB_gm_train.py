@@ -164,11 +164,22 @@ def out_dir(root: Path, arm: str, tag: str, seed: int, fold: str) -> Path:
     return root / (name + (f"_{tag}" if tag else "")) / f"seed{seed}" / f"fold{fold}"
 
 
+# Settings every arm shares unless a flag overrides them (stage 2d, per-encoding check).
+RUN_DEFAULTS: dict[str, Any] = {"train_encoding": None, "select": "all", "init_weights": None}
+
+
 def resolve_arm(arm: str, overrides: dict[str, Any]) -> dict[str, Any]:
     """The arm's settings with the non-None ``overrides`` applied."""
-    out = dict(ARMS[arm])
+    out = RUN_DEFAULTS | dict(ARMS[arm])
     out.update({k: v for k, v in overrides.items() if v is not None})
     return out
+
+
+def select_key(select: str) -> str:
+    """The val_scores() key whose maximum picks the best inner-validation checkpoint."""
+    if select not in ("all", "AP", "PA"):
+        raise ValueError(f"select must be all, AP or PA, not {select!r}")
+    return "r_own" if select == "all" else f"r_own_{select}"
 
 
 # ------------------------------------------------------------------ data: npz (stage 1)
@@ -486,6 +497,25 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--flip-y", action=argparse.BooleanOptionalAction, default=None)
     ap.add_argument("--inner", action=argparse.BooleanOptionalAction, default=None)
     ap.add_argument("--loader", choices=("npz", "ram"), default=None)
+    ap.add_argument(
+        "--train-encoding",
+        choices=("AP", "PA"),
+        default=None,
+        help="train on this phase-encoding's runs only (the validation keeps both)",
+    )
+    ap.add_argument(
+        "--select",
+        choices=("all", "AP", "PA"),
+        default=None,
+        help="inner-validation score that picks the best checkpoint (default: all runs)",
+    )
+    ap.add_argument(
+        "--init-weights",
+        type=Path,
+        default=None,
+        help="start from these model_inference weights instead of pretrained datasets_1to6 "
+        "(e.g. a trained R checkpoint; needs --no-flip-y, the y sign is already ours)",
+    )
     ap.add_argument("--tag", default="", help="output-dir suffix, e.g. smoke")
     ap.add_argument("--jobs", type=int, default=16, help="parallel npz builders / RAM loaders")
     ap.add_argument("--keep-dataset", action="store_true")
@@ -502,6 +532,9 @@ def main(argv: list[str] | None = None) -> int:
         "flip_y": args.flip_y,
         "inner": args.inner,
         "loader": args.loader,
+        "train_encoding": args.train_encoding,
+        "select": args.select,
+        "init_weights": str(args.init_weights) if args.init_weights else None,
     }
     if any(v is not None for v in overrides.values()) and not args.tag:
         raise SystemExit("overriding an arm's settings needs a --tag")
@@ -510,6 +543,14 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("EMA and inner validation are implemented for --loader ram only")
     if arm["inner"] and arm["loader"] != "ram":
         raise SystemExit("inner validation needs --loader ram")
+    if arm["select"] != "all" and not arm["inner"]:
+        raise SystemExit("--select needs inner validation")
+    if arm["init_weights"] and arm["flip_y"]:
+        raise SystemExit(
+            "--init-weights starts from a model already in our y convention: pass --no-flip-y"
+        )
+    if arm["init_weights"] and not Path(arm["init_weights"]).is_file():
+        raise SystemExit(f"--init-weights: no such file {arm['init_weights']}")
     out = out_dir(args.out_root, args.arm, args.tag, args.seed, args.fold)
     out.mkdir(parents=True, exist_ok=True)
     ds = out_dir(args.scratch, args.arm, args.tag, args.seed, args.fold)
@@ -524,6 +565,12 @@ def main(argv: list[str] | None = None) -> int:
     test_rows = load_runs(test_csv if test_csv is not None else train_csv)
     held = {r["subject"] for r in test_rows} if test_csv is not None else set()
     train_rows = load_runs(train_csv) if arm["steps"] > 0 else []
+    if arm["train_encoding"]:
+        n_all = len(train_rows)
+        train_rows = [r for r in train_rows if r["encoding"] == arm["train_encoding"]]
+        if arm["steps"] > 0 and not train_rows:
+            raise SystemExit(f"no {arm['train_encoding']} runs in {train_csv}")
+        print(f"training on {arm['train_encoding']} runs only: {len(train_rows)} of {n_all}")
     val_rows = load_runs(val_csv, VAL_COLUMNS) if val_csv is not None else []
     if leak := held & {r["subject"] for r in train_rows + val_rows}:
         raise SystemExit(
@@ -582,10 +629,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     model, model_inference = architecture.create_standard_model(input_shape, opts)
     before = snapshot(model_inference)
-    model_inference.load_weights(str(WEIGHTS))  # strict: Keras 3 has no by_name/skip
+    init = Path(arm["init_weights"]) if arm["init_weights"] else WEIGHTS
+    model_inference.load_weights(str(init))  # strict: Keras 3 has no by_name/skip
     if stale := unchanged_layers(model_inference, before):
-        raise SystemExit(f"pretrained weights did not load into {stale}")
-    print(f"loaded {WEIGHTS.name} into all {len(before)} weight layers", flush=True)
+        raise SystemExit(f"initial weights did not load into {stale}")
+    print(f"loaded {init} into all {len(before)} weight layers", flush=True)
 
     def predict(x: np.ndarray, bs: int = 128) -> tuple[np.ndarray, np.ndarray]:
         # Zero-pad to whole batches: every run length would otherwise leave a differently
@@ -651,8 +699,9 @@ def main(argv: list[str] | None = None) -> int:
             f"{sc['r_own_PA']:.3f}] null {sc['r_null']:.3f} gain {sc['gain']:+.3f} "
             f"amp {sc['amp_x']:.2f}/{sc['amp_y']:.2f} ({time.time() - t_eval:.0f} s)"
         )
-        if np.isfinite(sc["r_own"]) and sc["r_own"] > best["r"]:
-            best.update(r=sc["r_own"], step=step, preds=preds)
+        key = select_key(arm["select"])
+        if np.isfinite(sc[key]) and sc[key] > best["r"]:
+            best.update(r=sc[key], step=step, preds=preds)
             best_path.parent.mkdir(parents=True, exist_ok=True)
             model_inference.save_weights(str(best_path))
             line += "  * best"

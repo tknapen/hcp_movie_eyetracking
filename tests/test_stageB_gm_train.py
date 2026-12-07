@@ -206,3 +206,57 @@ def test_ram_sampler_raises_worker_errors_and_stops_after_close():
     next(it)
     s.close()
     assert list(it) == []  # stops instead of blocking on an empty queue
+
+
+def test_run_defaults_keep_existing_arms_unchanged():
+    r = train.resolve_arm("R", {})
+    assert (r["train_encoding"], r["select"], r["init_weights"]) == (None, "all", None)
+    # the stage-2b fingerprints hash the trainer, not the settings; the arms themselves
+    # must not carry the new keys, so run.json of older runs stays comparable
+    assert "select" not in train.ARMS["R"]
+
+
+def test_resolve_arm_takes_the_per_encoding_overrides():
+    r = train.resolve_arm(
+        "R", {"train_encoding": "PA", "select": "PA", "init_weights": None, "lr": None}
+    )
+    assert (r["train_encoding"], r["select"], r["init_weights"]) == ("PA", "PA", None)
+    assert r["lr"] == train.ARMS["R"]["lr"]
+
+
+def test_select_key_maps_to_val_scores_keys():
+    assert train.select_key("all") == "r_own"
+    assert train.select_key("PA") == "r_own_PA"
+    assert train.select_key("AP") == "r_own_AP"
+    with pytest.raises(ValueError):
+        train.select_key("LR")
+    rng = np.random.default_rng(0)
+    own = rng.normal(size=(300, 2))
+    items = [
+        {
+            "rid": f"s{i}_{enc}",
+            "subject": f"s{i}",
+            "encoding": enc,
+            "own": own,
+            "null": own + rng.normal(size=own.shape),
+            "content": np.ones(300, bool),
+        }
+        for i in range(3)
+        for enc in ("AP", "PA")
+    ]
+    preds = {it["rid"]: it["own"] + 0.1 * rng.normal(size=own.shape) for it in items}
+    sc = train.val_scores(items, preds)
+    for sel in ("all", "AP", "PA"):
+        assert np.isfinite(sc[train.select_key(sel)])
+
+
+def test_cli_refuses_flip_with_init_weights(tmp_path):
+    w = tmp_path / "w.h5"
+    w.write_bytes(b"")
+    with pytest.raises(SystemExit, match="no-flip-y"):
+        train.main(["--arm", "R", "--fold", "0", "--tag", "t", "--init-weights", str(w)])
+
+
+def test_cli_refuses_select_without_inner():
+    with pytest.raises(SystemExit, match="inner validation"):
+        train.main(["--arm", "A", "--fold", "0", "--tag", "t", "--select", "PA"])

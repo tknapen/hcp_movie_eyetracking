@@ -34,6 +34,9 @@ NAMES = {
     "A_all_R_noflip": "R without the y flip",
     "A_all_A_inner_flip": "A (5k x 2e-6) + y flip",
     "A_all_A_inner": "A (5k x 2e-6), stage-1 schedule",
+    "A_all_R_PAonly": "2d: R at lr 6e-5, PA runs only",
+    "A_all_R_PAft": "2d: a3 + 6k steps on PA runs (lr 2e-5)",
+    "A_all_R_ALLft": "2d: a3 + 6k steps on all runs (control)",
 }
 
 
@@ -67,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
     for d in sorted(ROOT.glob(f"*/seed{args.seed}/fold{args.fold}")):
         if (d / "val_curve.json").is_file() and (d / "run.json").is_file():
             model = d.parent.parent.name
-            if "smoke" in model:
+            if "smoke" in model or "lomo" in model:  # 2c's inner splits drop a movie
                 continue
             runs[model] = {
                 "curve": pl.DataFrame(json.loads((d / "val_curve.json").read_text())),
