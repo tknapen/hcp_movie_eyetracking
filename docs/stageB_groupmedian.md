@@ -760,3 +760,28 @@ What this shows:
   about 1 GPU-hour. This has not been run.
 - **For rest data, the unseen-movie figure is the realistic expectation:** about 0.70 on AP and
   0.60 on PA.
+
+### Stage 2b seed 1 and the two-seed ensemble (2026-12-07)
+
+**Seed 1 replicates seed 0.** It uses a different 5-fold split of the same 76 subjects:
+- R vs the null: +0.002 (p = 0.57). Seed 0 gave +0.001.
+- R vs pretrained: +0.56.
+- Release gate against production fails: AP −0.021, PA −0.044, all −0.026.
+
+`score_gm_cv.py` now averages the two seeds per subject.
+
+**The ensemble barely moves the verdict** (`scripts/score_gm_ensemble.py`;
+`data/generated/gm_cv/scores/ensemble_A_all_R_lr6e-5_seeds01.tsv`). Each subject's two held-out
+predictions are averaged, one from each seed's model that never trained on them. The null is the
+mean of the two fold medians.
+
+| | All | AP | PA |
+|---|---|---|---|
+| seed 0 / seed 1 | 0.695 / 0.710 | 0.779 / 0.779 | 0.640 / 0.646 |
+| ensemble | 0.710 | 0.789 | 0.649 |
+| null | 0.700 | 0.697 | 0.712 |
+| ensemble vs null | +0.009 (p = 0.92) | +0.084 (51/61) | −0.053 (12/71) |
+| ensemble vs the mean of single seeds | +0.007 (76/76) | +0.006 | +0.008 |
+
+Ensembling helps every subject, but only by about 0.007. It does not change the verdict. PA's
+shortfall is not model variance.
