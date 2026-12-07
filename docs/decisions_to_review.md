@@ -69,6 +69,18 @@ tol 5 ms. Plan-derived, not tuned to this data. **Reflect:** any you want revisi
 *Added on restart (2026-08-20), from the July production phase — details in
 `stageB_production.md`:*
 
+## ★★24. Stage 2c: the decoder transfers to unseen movies, losing about 0.05 (2026-12-07)
+Leave one movie out, fold 0, 16 subjects. Details are in `stageB_groupmedian.md`.
+- **Unseen movie:** r 0.656 against 0.699 in-movie (−0.048, 16/16 subjects, p = 3e-5).
+- **By encoding:** AP 0.699 (in-movie 0.747), PA 0.596 (0.638).
+- **No collapse:** pretrained scores 0.06–0.19.
+- **Reading:** the model reads the eyes, but about 7 % of its in-movie r is either
+  movie-specific or due to 25 % less training data.
+
+**Reflect:** run the data-matched control (75 % of runs drawn from all four movies, about
+1 GPU-hour) to tell those two apart? For rest, the unseen-movie numbers are the honest
+expectation.
+
 ## ★★23. PA: a new round of box placement probably cannot help; 2d tests the model side (2026-12-07)
 You approved both PA levers (box placement, per-encoding models), AP-level accuracy for rest, and
 the ★★22 calls. Details are in `stageB_groupmedian.md`, under the ninth round.
@@ -77,7 +89,8 @@ the ★★22 calls. Details are in `stageB_groupmedian.md`, under the ninth roun
 - **Every PA test box is placed.** The deficit follows eyeball tSNR instead. That explains about
   two thirds of the AP/PA gap in gain over the null.
 - **Topup leaves tSNR unchanged in boxes that were placed before and after** (0.98 ×). My earlier
-  "topup ×1.5" came from mis-placed boxes, and I was wrong to quote it.
+  "topup ×1.5" came from mis-placed boxes, and I was wrong to quote it. This comparison used the
+  old (Similarity) boxes; topup with the v050 registration is untested.
 - **The extra PA noise is already in the raw EPI.** It depends on the subject: the deficit shows
   where the field compresses the eyes in PA. Half of 10 subjects have no deficit.
 

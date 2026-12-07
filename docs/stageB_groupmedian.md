@@ -673,7 +673,11 @@ The inventory and its scripts are in the session scratchpad, under `box-options/
 - **Topup does not raise tSNR in boxes that were placed before and after.** On those 20 PA runs,
   median tSNR went 7.90 → 7.76 (paired ratio 0.98, p = 0.10). The July figure of 10.3 → 15.3 came
   from mis-placed boxes, which hold brighter non-eye tissue. In the old boxes, mis-placed PA boxes
-  had tSNR 12.5 (n = 254) and placed ones 7.5 (n = 108).
+  had tSNR 12.5 (n = 254) and placed ones 7.5 (n = 108). **Caveat:** both arms of this comparison are the
+  OLD, Similarity-registered boxes, the only topup-corrected boxes that exist. Topup with the
+  v050 (SyNAggro) registration is untested. The case against a box round therefore rests mainly
+  on two other facts: the noise is already in the raw EPI, and topup rescales signal and noise
+  together.
 - **The extra PA noise is already in the raw EPI, before any registration.** Eyeball tSNR was
   measured in native space for 12 subjects.
   - In 5 of 10 newly checked subjects, PA tSNR is below 0.75 × AP's. In the worst three it is
@@ -720,3 +724,39 @@ separates "more training" from specialisation.
 
 Otherwise the per-encoding question is closed for median labels. AP is reported, but it does not
 decide anything.
+
+### Stage 2c results (leave one movie out; fold 0, seed 0; 2026-12-07)
+
+Each model is R at lr 6e-5, trained and early-stopped on three movies' runs (434–446 training
+runs, against about 590 for the in-movie model). It then predicts the fourth movie for fold 0's
+16 outer test subjects (40 GOOD runs). Scorer: `scripts/score_gm_lomo.py`. Per-run scores:
+`data/generated/gm_cv/scores/lomo_runs_A_all_R_lr6e-5_seed0_fold0.tsv`.
+
+| Movie | Unseen movie (lomo) | Seen movie (in-movie) | Fold median (null) |
+|---|---|---|---|
+| MOVIE1 (AP) | 0.691 | 0.753 | 0.692 |
+| MOVIE2 (PA) | 0.607 | 0.635 | 0.705 |
+| MOVIE3 (PA) | 0.589 | 0.641 | 0.711 |
+| MOVIE4 (AP) | 0.712 | 0.738 | 0.706 |
+| AP / PA | 0.699 / 0.596 | 0.747 / 0.638 | 0.697 / 0.708 |
+| Per subject (median) | 0.656 | 0.699 | 0.684 |
+
+Paired over the 16 subjects:
+- lomo vs in-movie: −0.048 (16/16 subjects lower, p = 3e-5);
+- lomo vs the null: −0.042 (p = 0.011);
+- in-movie vs the null: −0.010 (p = 0.63; this matches 2b's fold-0 clean estimate).
+
+What this shows:
+- **The decoder transfers to a movie it never saw.** It does not collapse, as a decoder that had
+  learned the movies' timelines would. r on the unseen movie is 0.59–0.71, against 0.06–0.19 for
+  pretrained.
+- **About 0.05 of in-movie accuracy does not transfer.** This is 7 % of r, and it holds in every
+  subject and every movie.
+- **Two causes are possible, and this design cannot separate them:**
+  - a movie-specific component, such as the movie's gaze statistics or stimulus-locked brain
+    states;
+  - 25 % less training data.
+  A data-matched control would decide it: train on a random 75 % of runs from all four movies, at
+  about 1 GPU-hour. This has not been run.
+- **For rest data, the unseen-movie figure is the realistic expectation:** about 0.70 on AP and
+  0.60 on PA.
