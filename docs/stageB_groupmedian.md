@@ -660,11 +660,42 @@ session scratchpad, `diag/pa_diag.py` and `diag/pa_diag2.py`.
 - **The two PA movies behave the same.** MOVIE2 and MOVIE3 differ little (gain −0.078 vs −0.050,
   tSNR 7.0 vs 6.6). On PA the y axis is weaker than x: 0.50–0.59 against 0.73–0.77.
 
-Two levers follow:
-1. **Raise PA's eyeball tSNR.** This is the box round, about two thirds of the gap. The model
-   predicts that doubling tSNR adds +0.085 of gain (correlational).
+Two levers seemed to follow:
+1. **Raise PA's eyeball tSNR.** This was meant to be the box round, about two thirds of the gap.
+   The model predicts that doubling tSNR adds +0.085 of gain (correlational). The next section
+   shows that placement and topup cannot do this.
 2. **Address the residual PA penalty** of about 0.05 at matched tSNR, which is what stage 2d
    tests. The penalty may come from distortion changing the eye's geometry.
+
+### Can a new round of box placement raise PA tSNR? Probably not (2026-12-07)
+
+The inventory and its scripts are in the session scratchpad, under `box-options/` and `diag/`.
+- **Topup does not raise tSNR in boxes that were placed before and after.** On those 20 PA runs,
+  median tSNR went 7.90 → 7.76 (paired ratio 0.98, p = 0.10). The July figure of 10.3 → 15.3 came
+  from mis-placed boxes, which hold brighter non-eye tissue. In the old boxes, mis-placed PA boxes
+  had tSNR 12.5 (n = 254) and placed ones 7.5 (n = 108).
+- **The extra PA noise is already in the raw EPI, before any registration.** Eyeball tSNR was
+  measured in native space for 12 subjects.
+  - In 5 of 10 newly checked subjects, PA tSNR is below 0.75 × AP's. In the worst three it is
+    0.31–0.44 × AP's.
+  - In 4 subjects PA is as good as or better than AP (1.02–1.65 ×).
+  - Tissue outside the eyes has similar tSNR in both directions.
+  - The deficit appears where the distortion compresses the eyes along the phase-encode axis
+    in PA, at a local scale of 0.63–0.83. Compressed EPI regions are unstable from volume to
+    volume.
+  - Across subjects the PA/AP ratio follows the local scale (ρ = 0.54, n = 9, p = 0.13).
+  - So the PA deficit depends on the subject's field at the eyes. It is not a property of every PA
+    scan.
+- **What re-registration could still fix:**
+  - about 11 % of PA boxes still touch the top (z_hi) face slightly;
+  - 23 PA runs are unplaced.
+  Neither can change the PA-vs-null verdict, because every scored PA run is already placed.
+- **What a confirming retrain would cost:** topup for 238 more fold-0 PA training runs, about 21
+  CPU-hours and 1.1 TB of temporary disk.
+
+The remaining levers are how the model handles PA (stage 2d) and the eyeball signal itself.
+For the signal, the options are denoising, or a per-run quality weight from the field or the
+tSNR.
 
 ### Stage 2d design (per-encoding check; runs after the chain, about 1.5 GPU-hours)
 

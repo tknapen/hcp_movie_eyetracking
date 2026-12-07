@@ -69,6 +69,29 @@ tol 5 ms. Plan-derived, not tuned to this data. **Reflect:** any you want revisi
 *Added on restart (2026-08-20), from the July production phase — details in
 `stageB_production.md`:*
 
+## ★★23. PA: a new round of box placement probably cannot help; 2d tests the model side (2026-12-07)
+You approved both PA levers (box placement, per-encoding models), AP-level accuracy for rest, and
+the ★★22 calls. Details are in `stageB_groupmedian.md`, under the ninth round.
+
+**What the evidence showed:**
+- **Every PA test box is placed.** The deficit follows eyeball tSNR instead. That explains about
+  two thirds of the AP/PA gap in gain over the null.
+- **Topup leaves tSNR unchanged in boxes that were placed before and after** (0.98 ×). My earlier
+  "topup ×1.5" came from mis-placed boxes, and I was wrong to quote it.
+- **The extra PA noise is already in the raw EPI.** It depends on the subject: the deficit shows
+  where the field compresses the eyes in PA. Half of 10 subjects have no deficit.
+
+**Judgment calls:**
+- **I have not run the box-round pilot.** It would re-cut 20 PA runs from the existing topup EPIs,
+  in about 25 min of CPU. It can fix only seating at the box's top face (about 11 % of PA runs)
+  and coverage, not tSNR.
+- **Stage 2d (per-encoding) runs after the chain**, with an all-runs control and a pre-registered
+  rule.
+
+**Reflect:**
+- Drop the box round, or run the 25-min pilot to close it with direct evidence?
+- Is eyeball denoising, or a per-run quality weight for PA runs, worth a proposal?
+
 ## ★★22. Stage 2b: R ties the median null; it wins on AP and loses on PA (2026-12-07)
 5 folds, seed 0, 76 outer test subjects. Details in `stageB_groupmedian.md` and `dash_gm_cv.html`.
 - **Pre-registered verdict:** R does not beat the null over all subjects (Δr +0.001, p = 0.39).
