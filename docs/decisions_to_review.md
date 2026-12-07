@@ -69,6 +69,30 @@ tol 5 ms. Plan-derived, not tuned to this data. **Reflect:** any you want revisi
 *Added on restart (2026-08-20), from the July production phase — details in
 `stageB_production.md`:*
 
+## ★★25. Stage 2d: per-encoding training does not pay off; the per-encoding question is closed (2026-12-07)
+Fold 0, inner split, 12 PA subjects. The rule fixed in advance needed at least +0.03 on PA with
+at least 9 of 12 subjects better. No arm reached it:
+- PA-only training: +0.005.
+- Fine-tuning on PA: +0.019 (10/12). It costs AP 0.06.
+- The all-runs control: +0.009.
+
+Specialising alone adds +0.013 (10/12). The effect is real but too small to matter. Details are
+in `stageB_groupmedian.md`.
+
+**Stage 2 overall:**
+- **Two seeds** tie the null (+0.001, +0.002). The two-seed ensemble adds +0.007 and does not
+  change that.
+- **AP** beats the null by +0.08, the same gain over the null that production has.
+- **PA** falls short of the null; its eye signal limits it.
+- **Unseen movies** cost about 0.05.
+
+**Reflect:** what next?
+1. Use R as the rest-data decoder, with AP runs as the main product and PA runs flagged by an
+   eyeball-tSNR or field quality score.
+2. The data-matched 75 % control (★★24).
+3. A proposal for denoising the eyeball signal.
+4. The 25-min box-round pilot (★★23).
+
 ## ★★24. Stage 2c: the decoder transfers to unseen movies, losing about 0.05 (2026-12-07)
 Leave one movie out, fold 0, 16 subjects. Details are in `stageB_groupmedian.md`.
 - **Unseen movie:** r 0.656 against 0.699 in-movie (−0.048, 16/16 subjects, p = 3e-5).

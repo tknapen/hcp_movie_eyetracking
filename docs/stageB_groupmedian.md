@@ -785,3 +785,38 @@ mean of the two fold medians.
 
 Ensembling helps every subject, but only by about 0.007. It does not change the verdict. PA's
 shortfall is not model variance.
+
+### Stage 2d results (per-encoding check; fold 0, inner split; 2026-12-07)
+
+The 12 inner-validation PA subjects, paired with a3's saved best-checkpoint predictions
+(`scripts/compare_gm_val.py`; `data/generated/gm_cv/scores/stage2d_seed0_fold0_*.tsv`).
+Curves: `dash_gm_stage2a.html` and `dash_gm_loss.html`.
+
+| Arm | PA r (median subject) | Paired Δ PA vs a3 | Better | p | AP Δ (8 subjects) | Rule |
+|---|---|---|---|---|---|---|
+| a3 (pooled reference) | 0.618 | — | — | — | — | — |
+| d1 PA runs only, 20k | 0.650 | +0.005 | 8/12 | 0.18 | −0.331 | fail |
+| d2 a3 + 6k on PA runs | 0.651 | +0.019 | 10/12 | 0.002 | −0.063 | fail |
+| d3 a3 + 6k on all runs (control) | 0.631 | +0.009 | 9/12 | 0.08 | −0.001 | fail |
+| d2 vs d3 (specialisation alone) | | +0.013 | 10/12 | 0.009 | | fail |
+
+The rule needed a gain of at least +0.03 with at least 9 of 12 subjects better.
+
+What this shows:
+- **The per-encoding question is closed for median labels.** No arm reaches the +0.03 threshold.
+  This agrees with July and August, when own-gaze labels showed the same.
+- **Specialising on PA has a real effect, but it is small:** +0.013 over its control in 10 of 12
+  subjects.
+  - It costs AP 0.06, so using it would mean a second model that handles PA runs only.
+  - Even then it would recover about 0.02 of PA's 0.06–0.09 shortfall against the null.
+- **More training on all runs helps very slightly** (d3: +0.006 overall, 10/12). The loss curves
+  agree: training loss is still falling at 20k steps (2.75 → about 2.4), while inner-validation r
+  has nearly flattened.
+- **PA-only training from the pretrained start (d1) loses AP entirely** (0.37), and its PA is no
+  better than the pooled model's.
+
+**Where stage 2 leaves the decoder:**
+- It reads the eyes, transfers to unseen movies with a loss of about 0.05, and beats the null
+  clearly on AP (+0.08).
+- On PA it falls short of the null. The cause is the eyeball signal in PA, which is noisier for
+  subjects whose field compresses the eyes. Neither training nor box placement can fix that.
