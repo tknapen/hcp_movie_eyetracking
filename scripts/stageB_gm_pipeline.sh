@@ -200,6 +200,9 @@ case "${1:-}" in
     for enc in PA AP all; do
       uv run python scripts/compare_gm_val.py --ref A_all_R_lr6e-5 \
         --models A_all_R_PAonly A_all_R_PAft A_all_R_ALLft --encoding "$enc" || exit 1
-    done ;;
+    done
+    # d2 must also beat its own control (same steps on all runs) on PA
+    uv run python scripts/compare_gm_val.py --ref A_all_R_ALLft --models A_all_R_PAft \
+      --encoding PA --out "$CV/scores/stage2d_seed0_fold0_PA_vs_ALLft.tsv" ;;
   *) sed -n '2,25p' "$0"; exit 2 ;;
 esac

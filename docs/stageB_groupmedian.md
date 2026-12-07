@@ -617,3 +617,75 @@ What this shows:
 - **Calibration restores amplitude but does not lower the error.** The x and y amplitudes go
   from 0.56 / 0.39 to 1.18 / 1.27 of the median's. The centred Euclidean error goes from 2.28 to
   2.39 dva overall (PA: 2.43 → 2.39). r is unchanged by construction.
+
+## The PI's decisions (2026-12-07, ninth round)
+
+"Ok on all decision questions in the dashboard." The open questions in the stage-2 report were:
+- **PA is the bottleneck for both label types. Is it worth another round of PA box placement,
+  or per-encoding models?** Yes, both.
+- **For the rest-data use case, is AP-level accuracy enough?** Yes.
+- **The ★★22 judgment calls stand:**
+  - the all-subject tie is the verdict;
+  - the approved chain runs on (2c, then 2b seed 1);
+  - the two-seed ensemble is scored after seed 1.
+
+A caveat I raised after the answer: per-encoding models were tested twice with own-gaze labels and
+did not help. In July, PA-only scored 0.245 against pooled PA's 0.252. In August, the pooled
+model matched the AP/PA pair (PA 0.697 vs 0.704). So stage 2d is a single cheap check with
+median labels, on fold 0's inner split, with a control arm.
+
+### What drives the PA deficit (2026-12-07)
+
+These numbers come from stage 2b's outer test runs: 193 GOOD runs, R at lr 6e-5. They are joined
+with the v050 box QC (`data/generated/regqa/boxes.parquet`, arm v050). The scripts are in the
+session scratchpad, `diag/pa_diag.py` and `diag/pa_diag2.py`.
+- **Every PA test run has a placed box.** The median edge_frac is 0.001. Placement no longer
+  limits PA.
+- **The eye signal is weaker in PA.** The median eyeball tSNR is 6.7 in PA and 15.2 in AP.
+  - Within subjects, PA tSNR is 2.2 times lower (n = 56).
+  - A subject's AP and PA tSNR correlate (ρ = 0.58), so part of it is the subject.
+- **Within PA, tSNR predicts how much the decoder adds.**
+  - Spearman ρ with R's gain over the null is 0.51 (n = 103). With R's partial r it is 0.51.
+    With production's gain it is 0.66 (n = 35).
+  - The null itself does not depend on tSNR (ρ = 0.01), so this is decoder skill.
+  - PA tSNR terciles (medians 5.1 / 6.8 / 10.1) give gains of −0.131 / −0.078 / −0.016.
+- **tSNR explains about two thirds of the AP/PA gap.** In a linear model over runs, with a
+  subject bootstrap:
+  - the PA effect on the gain is −0.143 [−0.175, −0.116];
+  - with log tSNR added it shrinks to −0.053 [−0.098, −0.012];
+  - log tSNR's coefficient is +0.122 per log unit [+0.072, +0.175];
+  - eyeball motion adds nothing once tSNR is in.
+- **At matched tSNR (8–12), AP still beats PA.** AP gains +0.057 over the null and PA −0.017
+  (22 and 26 runs).
+- **The two PA movies behave the same.** MOVIE2 and MOVIE3 differ little (gain −0.078 vs −0.050,
+  tSNR 7.0 vs 6.6). On PA the y axis is weaker than x: 0.50–0.59 against 0.73–0.77.
+
+Two levers follow:
+1. **Raise PA's eyeball tSNR.** This is the box round, about two thirds of the gap. The model
+   predicts that doubling tSNR adds +0.085 of gain (correlational).
+2. **Address the residual PA penalty** of about 0.05 at matched tSNR, which is what stage 2d
+   tests. The penalty may come from distortion changing the eye's geometry.
+
+### Stage 2d design (per-encoding check; runs after the chain, about 1.5 GPU-hours)
+
+Fold 0, inner split. The decision uses the 12 inner-validation PA subjects only
+(`scripts/compare_gm_val.py`, paired with a3's saved best-checkpoint predictions).
+
+| Arm | What | Checkpoint picked on |
+|---|---|---|
+| d1 `A_all_R_PAonly` | R at lr 6e-5, PA runs only, 20k steps | inner PA r |
+| d2 `A_all_R_PAft` | a3's fold-0 checkpoint + 6k steps on PA runs only (lr 2e-5, cosine, EMA) | inner PA r |
+| d3 `A_all_R_ALLft` | control for d2: the same 6k steps on all runs | inner r (all) |
+
+**The reference.** a3 scores PA 0.618 on the inner validation. Its PA curve rises monotonically,
+so its best checkpoint is also its PA maximum, and comparing against it is fair. lr 6e-5 already
+beats 2e-5 on PA (+0.013, 10/12 subjects, p = 0.003), so PA responds to more training. d3
+separates "more training" from specialisation.
+
+**The pre-registered rule.** A per-encoding model goes on to 5 folds only if:
+- on PA, its median paired gain over a3 is at least +0.03, with at least 9 of 12 subjects
+  better;
+- for d2, it also beats d3 on PA by the same margin.
+
+Otherwise the per-encoding question is closed for median labels. AP is reported, but it does not
+decide anything.
