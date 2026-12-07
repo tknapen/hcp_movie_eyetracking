@@ -62,6 +62,8 @@ LABEL = {
     "A_all_A": "A fine-tuned",
     "A_all_R": "R fine-tuned (regime)",
     "A_all_R@cal": "R fine-tuned, calibrated",
+    "A_all_R_lr6e-5": "R fine-tuned (regime, lr 6e-5)",
+    "A_all_R_lr6e-5@cal": "R fine-tuned, calibrated",
     "pretrained": "pretrained",
     "median": "median (null)",
     "production": "production",

@@ -9,7 +9,8 @@
 #   bash scripts/stageB_gm_pipeline.sh score                    scores + dash_gm_cv.html
 #   bash scripts/stageB_gm_pipeline.sh stage1                   smoke, pretrained x5, A x5, score
 #   bash scripts/stageB_gm_pipeline.sh stage2a                  regime checks on fold 0's inner split
-#   bash scripts/stageB_gm_pipeline.sh stage2b [SEED]           arm R on all 5 folds, then score
+#   bash scripts/stageB_gm_pipeline.sh stage2b [SEED]           the 2a winner (R, lr 6e-5) on 5 folds, score
+#   bash scripts/stageB_gm_pipeline.sh stage2c                  leave-one-movie-out fits on fold 0, score
 #   (train ... [STEPS] [TAG] [TRAINER FLAGS...] passes extra flags to stageB_gm_train.py,
 #    e.g. --inner --loader ram --flip-y --lr 6e-5 --epochs 5; flags need a TAG)
 #
@@ -28,7 +29,7 @@ PROJ=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$PROJ" || exit 1
 export PATH="$HOME/.pixi/bin:$HOME/.local/bin:$PATH"
 
-CV=data/generated/gm_cv
+CV=data/generated/gm_cv  # stage2c points it at gm_cv_lomo/<MOVIE> (scripts/build_gm_lomo.py)
 OUT=data/generated/stageB_gm
 WEIGHTS=data/generated/deepmreye_weights/datasets_1to6.h5
 GPU_MIN_FREE_MB=${HCPET_GPU_MIN_FREE_MB:-10000}
@@ -101,7 +102,7 @@ fingerprint() {  # arm seed fold steps extra...
   if is_inner "$arm" "$@"; then
     local d="$CV/inner/seed$seed/fold$fold"
     inner=" inner_train=$(cksum < "$d/train.csv" | cut -d' ' -f1) inner_val=$(cksum < "$d/val.csv" | cut -d' ' -f1)"
-    inner+=" inner_labels=$(cat "$d"/labels/*.npy | cksum | cut -d' ' -f1)"
+    inner+=" inner_labels=$(cat "$d"/labels/*.npy 2>/dev/null | cksum | cut -d' ' -f1)"
     inner+=" trainer=$(cksum < scripts/stageB_gm_train.py | cut -d' ' -f1)"
   fi
   printf 'trace=A epi=all arm=%s seed=%s fold=%s steps=%s labels=%s train=%s test=%s weights=%s extra=[%s]%s' \
@@ -133,7 +134,7 @@ train_one() {  # arm seed fold [steps] [tag] [trainer flags...]
   echo "-- $arm${tag:+ [$tag]} seed $seed fold $fold on $gpu (steps=${steps:-arm default}${*:+ $*}) — $(date) --"
   # Grow GPU memory on demand instead of TF grabbing the whole card: the node is shared.
   TF_FORCE_GPU_ALLOW_GROWTH=true CUDA_VISIBLE_DEVICES="$gpu" pixi run -e deepmreye python scripts/stageB_gm_train.py \
-    --arm "$arm" --seed "$seed" --fold "$fold" ${steps:+--steps "$steps"} ${tag:+--tag "$tag"} "$@"
+    --arm "$arm" --seed "$seed" --fold "$fold" --cv-dir "$CV" ${steps:+--steps "$steps"} ${tag:+--tag "$tag"} "$@"
   rc=$?
   [ "$rc" -eq 0 ] || { echo "   $arm${tag:+ [$tag]} seed $seed fold $fold FAILED (rc=$rc)"; return 1; }
   printf '%s' "$fp" > "$dir/TRAIN.done"
@@ -164,8 +165,18 @@ case "${1:-}" in
     train_one A 0 0 "" inner $A5 || exit 1                                  # a0: stage-1 A, inner
     uv run python scripts/summarize_gm_val.py --seed 0 --fold 0 ;;
   stage2b)
+    # 2a winner (2026-12-07): R at lr 6e-5 (inner-val r 0.678 vs 0.662 at 2e-5; the flip is
+    # neutral at this lr but kept). Fold 0 of seed 0 is stage 2a's a3 and is reused as is.
     seed=${2:-0}
-    for f in 0 1 2 3 4; do train_one R "$seed" "$f" || exit 1; done
-    uv run python scripts/score_gm_cv.py --trained A_all_R ;;
+    for f in 0 1 2 3 4; do train_one R "$seed" "$f" "" lr6e-5 --lr 6e-5 || exit 1; done
+    uv run python scripts/score_gm_cv.py --trained A_all_R_lr6e-5 ;;
+  stage2c)
+    # Leave one movie out on fold 0 (seed 0): train on three movies, predict the fourth for
+    # the outer test subjects; compared with the in-movie fold-0 model (stage 2a's a3).
+    uv run python scripts/build_gm_lomo.py --seed 0 --fold 0 || exit 1
+    for mv in MOVIE1 MOVIE2 MOVIE3 MOVIE4; do
+      ( CV="data/generated/gm_cv_lomo/$mv"; train_one R 0 0 "" "lr6e-5_lomo_$mv" --lr 6e-5 ) || exit 1
+    done
+    uv run python scripts/score_gm_lomo.py --ref A_all_R_lr6e-5 --seed 0 --fold 0 ;;
   *) sed -n '2,25p' "$0"; exit 2 ;;
 esac

@@ -69,6 +69,24 @@ tol 5 ms. Plan-derived, not tuned to this data. **Reflect:** any you want revisi
 *Added on restart (2026-08-20), from the July production phase — details in
 `stageB_production.md`:*
 
+## ★★21. Stage 2a: the regime fixes most of the gap; 2b runs R at lr 6e-5 (2026-12-07)
+Fold 0, inner split (12 subjects), scored against own gaze. Details in `stageB_groupmedian.md`
+and `dash_gm_stage2a.html`.
+- R gives inner r 0.66–0.68, against 0.57 for stage-1 A (+0.09; better in 12/12 subjects,
+  p = 0.0005).
+- AP beats its inner null (+0.04).
+- PA rises from 0.47 to 0.62 but stays below its null (0.71).
+- The y flip matters only at initialisation. At a real lr the network re-learns the sign.
+
+The pre-registered rule says go to 2b. **Judgment calls:**
+- I took a3 (lr 6e-5) as the winner. It has the best inner r, but it beats 2e-5 by only
+  +0.005 (p = 0.11).
+- I kept the flip, which is neutral at this lr.
+
+2b then gives the outer verdict on all 76 subjects. 2c, leave one movie out on fold 0, follows.
+**Reflect:** is PA's remaining gap a training problem (more steps, per-encoding heads) or
+box placement on PA? The PA box fix in August (r 0.10 → 0.70) shows PA is sensitive to it.
+
 ## ★★20. CV stage 1: arm A loses to the median null; the training regime is the cause (2026-12-06)
 5 folds, seed 0, 76 GOOD subjects, prediction vs own gaze. **A r 0.611 vs median null 0.699
 (Δ −0.082, p = 9e-10): does not beat the null.** It is level on AP (+0.028, p = 0.15) and loses on

@@ -495,4 +495,67 @@ report (private artifact): https://claude.ai/artifact/K7wrdFyQKYUBXSMHV4Sjyr.
   (0.74 vs 0.70, p = 0.35).
 - Stage 2 proposal: align y at init, peak lr 2e-5 with warm-up + cosine decay, about 20k steps
   with per-fold inner-validation early stopping, dropout 0.1, EMA, inner-validation calibration,
-  in-RAM loading, and a leave-one-movie-out shortcut check. It waits for the PI.
+  in-RAM loading, and a leave-one-movie-out shortcut check. The PI approved all of it (round 8, below).
+
+## The PI's decisions (2026-12-06, eighth round)
+
+*"Yeah move the data to ram. I want to follow your recommended regime for the next iteration"*,
+then *"yes agreed on the entire proposal"*. Code: commit 4de2b45.
+- **Arm R:** the y output negated at init, with a self-check.
+- **Schedule:** 10 × 2000 steps, peak lr 2e-5, 500-step warm-up, cosine decay to 0.
+- **Regularisation:** dropout 0.1 and weight EMA 0.999.
+- **Inner split:** 20 % of each fold's training subjects, with at least 3 GOOD runs per movie. The labels exclude both the outer test and the inner-validation subjects.
+- **Checkpoint:** the best inner-validation checkpoint is kept.
+- **Calibration:** an amplitude gain fitted on inner validation.
+- **Loading:** in-RAM loading (61 GB per fold).
+
+On a T4: 0.11 s per step; an inner-validation pass of 30 runs takes about 85 s. A 20k-step model takes 56 min.
+
+### Stage 2a results (fold 0, seed 0, inner split only; 2026-12-07)
+
+The inner validation is 12 subjects: 8 with AP runs and 12 with PA runs. All runs are GOOD, scored on content TRs against own gaze. The outer test subjects played no part. Dashboard: `results/dashboard/dash_gm_stage2a.html`.
+
+| Run | Schedule | r init | r best (step) | AP | PA | Amplitude x / y |
+|---|---|---|---|---|---|---|
+| inner median (null) | — | — | 0.699 | 0.683 | 0.706 | 1 / 1 |
+| a3 R, lr 6e-5 | 20k, cosine, EMA, flip | 0.439 | **0.678** (18k) | 0.728 | **0.618** | 0.50 / 0.39 |
+| a2 R, lr 2e-5 | 20k, cosine, EMA, flip | 0.439 | 0.662 (20k) | 0.733 | 0.607 | 0.50 / 0.37 |
+| a4 R, no flip | 20k, cosine, EMA | 0.154 | 0.660 (20k) | 0.731 | 0.608 | 0.50 / 0.39 |
+| a1 stage-1 A + flip | 5k × 2e-6 constant | 0.439 | 0.582 (5k) | 0.671 | 0.459 | 0.42 / 0.32 |
+| a0 stage-1 A | 5k × 2e-6 constant | 0.154 | 0.567 (5k) | 0.645 | 0.474 | 0.42 / 0.21 |
+
+Paired comparisons over the 12 subjects (Wilcoxon):
+
+| Comparison | Median Δr | Subjects better | p |
+|---|---|---|---|
+| Regime a2 vs a0 | +0.093 | 12/12 | 0.0005 |
+| lr 6e-5 vs 2e-5 (a3 vs a2) | +0.005 | 8/12 | 0.11 |
+| Flip vs no flip at a real lr (a2 vs a4) | 0.000 | 6/12 | 0.85 |
+| Flip vs no flip at the stage-1 schedule (a1 vs a0) | +0.008 | 8/12 | 0.20 |
+
+What this shows:
+- **The schedule causes the stage-1 shortfall; the y sign does not.** At a real lr, the network
+  re-learns the inverted y within the first 2k steps. The flip only helps at initialisation
+  (0.15 → 0.44).
+- **PA is the axis that needs training:** 0.27 at the flipped init, then 0.47 under A and
+  0.61–0.62 under R.
+- **AP beats its inner null under R** (+0.04, 8 subjects).
+- **PA stays below its inner null** (−0.09 to −0.10), so overall r is still about 0.02–0.04
+  below the null.
+- **Under R the curves rise until 16–20k steps.** Under A they were still rising at 5k.
+- **Predictions are compressed** to 0.4–0.5 of the median's amplitude, the expected regression to
+  the mean under noisy labels. The inner-validation gain (≈ 2.3 for x and 3.3 for y) restores
+  the amplitude.
+
+**Decision (the pre-registered rule):**
+- a2 and a3 beat the inner null on AP.
+- They improve PA over stage-1 A (0.47 → 0.61–0.62).
+- PA is above 0.5.
+
+So 2b goes ahead.
+- **Winner: a3 (R at lr 6e-5).** It has the best inner r, but its lead over a2 is not
+  significant (p = 0.11).
+- The flip is kept: it is neutral and gives a better initialisation.
+- Fold 0 of 2b is a3 itself, reused through its fingerprint.
+- The order is 2b seed 0 (folds 1–4) → 2c (leave one movie out, fold 0, 4 fits;
+  `scripts/build_gm_lomo.py`, `scripts/score_gm_lomo.py`) → 2b seed 1.
