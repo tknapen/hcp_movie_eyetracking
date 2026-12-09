@@ -3,7 +3,7 @@
 #
 #   uv run python scripts/preproc7t_runs.py                      # the run table (once)
 #   uv run snakemake -s workflow/preproc7t/Snakefile -n          # dry run
-#   uv run snakemake -s workflow/preproc7t/Snakefile --cores 40 --resources mem_gb=600 \
+#   uv run snakemake -s workflow/preproc7t/Snakefile --cores 70 --resources mem_gb=600 \
 #       --config subset=cv --keep-going                          # CV runs first (subset: cv|rest|all)
 #
 # Per session: topup. Per run: moco (mcflirt to SBRef) -> resample (flirt SBRef->same-PE SE,
@@ -62,7 +62,8 @@ rule topup:
         trt=config["total_readout_time"],
     resources:
         mem_gb=config["mem_gb"]["topup"],
-    priority: 10
+    # above moco: one topup gates both runs of a session, and it is cheap in memory
+    priority: 25
     shell:
         "bash scripts/preproc7t/topup_session.sh {input.se_ap} {input.se_pa} "
         "{OUT}/topup/{wildcards.session} {params.trt} {params.cnf} > {log} 2>&1"
@@ -117,7 +118,8 @@ rule extract:
         f"{BOX}/mask_{{run}}.p",
     log:
         f"{OUT}/logs/extract/{{run}}.log",
-    threads: 2
+    # ITK-threaded registration + 4D resampling: more threads release the 60 GB sooner
+    threads: 4
     resources:
         mem_gb=config["mem_gb"]["extract"],
     priority: 50
