@@ -145,11 +145,12 @@ def pred_file(model: str, seed: int, fold: int, subject: str, movie: str) -> Pat
     return ROOT / base / f"seed{seed}" / f"fold{fold}" / sub / f"pred_{subject}_{movie}.npy"
 
 
-def discover_models(include_tags: bool) -> list[str]:
+def discover_models(include_tags: bool, only: list[str] | None = None) -> list[str]:
     names = sorted(
         d.name for d in ROOT.iterdir() if d.is_dir() and any(d.glob("seed*/fold*/pred/pred_*.npy"))
     )
-    keep = [n for n in names if include_tags or n in ("A_all_A", "pretrained", TRAINED)]
+    wanted = only if only is not None else ["A_all_A", "pretrained", TRAINED]
+    keep = [n for n in names if (include_tags and only is None) or n in wanted]
     cal = [n + CAL for n in keep if any((ROOT / n).glob("seed*/fold*/pred_cal/pred_*.npy"))]
     return keep + cal
 
@@ -493,16 +494,29 @@ th{background:#f3f3f3}td:first-child,th:first-child{text-align:left}h2{margin-to
 
 
 def main(argv: list[str] | None = None) -> int:
+    global TRAINED, CV
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--include-tags", action="store_true", help="also score tagged dirs (smoke)")
     ap.add_argument("--html", type=Path, default=Path("results/dashboard/dash_gm_cv.html"))
     ap.add_argument("--trained", default="A_all_A", help="model dir of the fine-tuned trace")
+    ap.add_argument(
+        "--cv-dir", type=Path, default=CV, help="CV directory (test runs, medians, scores/)"
+    )
+    ap.add_argument(
+        "--pretrained",
+        default="pretrained",
+        help="model dir of the pretrained baseline (e.g. pretrained_mcsdc for other boxes); "
+        "with a non-default value only it and --trained are scored",
+    )
     args = ap.parse_args(argv)
-    global TRAINED
-    TRAINED = args.trained
+    TRAINED, CV = args.trained, args.cv_dir
     LABEL.setdefault(TRAINED, "A fine-tuned")
+    only = None
+    if args.pretrained != "pretrained":
+        LABEL[args.pretrained] = "pretrained"
+        only = [args.pretrained, TRAINED]
     min_n = load_conservative_config().min_scored_trs
-    models = discover_models(args.include_tags)
+    models = discover_models(args.include_tags, only)
     if not models:
         raise SystemExit(f"no predictions under {ROOT}")
     out = CV / "scores"

@@ -315,6 +315,63 @@ def sections(fits: list[dict]) -> list[tuple[str, str, list[str]]]:
                 ],
             )
         )
+    mc = [f for f in fits if f["model"] == "A_all_R_lr6e-5_mcsdc"]
+    if mc:
+        lines, vs = [], []
+        for model, col, w, tag in (
+            ("A_all_R_lr6e-5", GREY, 1.0, "raw-EPI boxes"),
+            ("A_all_R_lr6e-5_mcsdc", CAR, 1.4, "realigned + topup"),
+        ):
+            seeds = {f["seed"] for f in mc}
+            group = sorted(
+                (f for f in fits if f["model"] == model and f["seed"] in seeds),
+                key=lambda f: (f["seed"], f["fold"]),
+            )
+            for i, f in enumerate(group):
+                end = tag if i == len(group) - 1 else None
+                lab = f"{tag}, seed {f['seed']} fold {f['fold']}"
+                lines.append(
+                    {
+                        "x": f["loss"]["step"],
+                        "y": f["loss"]["loss"],
+                        "color": col,
+                        "width": w,
+                        "opacity": 0.8,
+                        "label": lab,
+                        "end_label": end,
+                    }
+                )
+                if f["val"] is not None:
+                    vs.append(
+                        {
+                            "x": f["val"]["step"],
+                            "y": f["val"]["r_own"],
+                            "color": col,
+                            "width": w,
+                            "opacity": 0.8,
+                            "label": lab,
+                            "end_label": end,
+                        }
+                    )
+        out.append(
+            (
+                "Stage 2b on the realigned + topup-corrected boxes (red) vs the raw-EPI boxes (grey)",
+                "The same recipe (R, lr 6e-5) and the same folds; only the boxes differ "
+                "(docs/preproc7t.md). The inner splits follow each box set's placement gate, so "
+                "the inner-validation subjects can differ slightly. Left: training loss per 500 "
+                "steps. Right: inner-validation r vs own gaze.",
+                [
+                    panel(lines, title="training loss", ylabel="training loss", x_max=20000),
+                    panel(
+                        vs,
+                        title="inner-validation r",
+                        ylabel="inner-val r vs own gaze",
+                        x_max=20000,
+                        y_range=(0.1, 0.8),
+                    ),
+                ],
+            )
+        )
     lomo = [f for f in fits if "_lomo_" in f["model"]]
     if lomo and ref is not None:
         lines = [
@@ -358,7 +415,7 @@ def main(argv: list[str] | None = None) -> int:
     fits = []
     for d in sorted(ROOT.glob("*/seed*/fold*")):
         model = d.parent.parent.name
-        if "smoke" in model or model in ("A_all_A", "pretrained"):
+        if "smoke" in model or model.startswith("pretrained") or model == "A_all_A":
             continue
         f = load_fit(model, int(d.parent.name[4:]), int(d.name[4:]))
         if f is not None:

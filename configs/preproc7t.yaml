@@ -1,0 +1,34 @@
+# HCP 7T movie EPI preprocessing before deepMReye: rigid realignment + topup, one resampling.
+# Workflow: workflow/preproc7t/Snakefile. Design: docs/preproc7t.md.
+# The recipe is HCP's TopupPreprocessingAll / OneStepResampling, kept in native undistorted
+# spin-echo space (no MNI warp, no brain mask: the orbits must survive).
+
+raw_root: /research/FGB-CognitivePsychology-Knapen/shared/2021/visual/HCP_movie_unprocessed
+fsl_dir: /research/FGB-CognitivePsychology-Knapen/tkn219/software/fsl
+
+# Kept outputs (transforms, motion, QC images): small, on the project share.
+out_dir: data/generated/preproc7t
+# deepMReye boxes cut from the corrected EPIs (same file names as stageB_all_v050).
+box_dir: data/generated/stageB_all_mcsdc
+# Transient per-run work (split volumes, resampled 4D): local NVMe, deleted after use.
+scratch: /scratch/hcpet_preproc7t
+
+# topup: FSL's 7T schedule (coarser start, more smoothing for large fields). It subsamples by
+# 2, so an odd slice count is padded with one copy of the top (superior) slice and the outputs
+# are cropped back; HCP drops the bottom slice instead, which would cost orbit tissue.
+topup_config: etc/flirtsch/b02b0_7T.cnf   # relative to fsl_dir
+# Total readout time (s) = effective echo spacing x (PE lines - 1) = 0.32 ms x 129 for the HCP
+# 7T fMRI/SE protocol (echo spacing 0.64 ms, iPAT 2). The displacement in voxels does not
+# depend on it; it only scales the field in Hz, and with it topup's regularisation.
+total_readout_time: 0.0413
+
+interp: spline   # HCP's choice (smooths less than trilinear); resample_series.py implements only this
+
+# Parallelism (snakemake --cores / --resources): FSL steps are single-threaded; deepMReye 0.5.0
+# extraction peaks at ~56 GB per run on a 7T movie run.
+mem_gb:
+  topup: 6
+  correct: 16    # mcflirt (~5 GB RSS on a 920-volume run)
+  resample: 12   # the whole series in memory: uint16 in (~2.6 GB) + float32 out (~5.3 GB)
+  extract: 60
+  qc: 8

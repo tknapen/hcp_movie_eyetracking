@@ -30,6 +30,12 @@ Fold k's median never sees a run of a fold-k subject (any movie), and fold k's t
 list never holds a fold-k subject's MRI: both are asserted.
 
     uv run python scripts/build_gm_cv.py [--force]
+
+Another box set (e.g. the realigned + topup-corrected boxes of docs/preproc7t.md) gets its own
+CV directory with the SAME frozen folds; runs and inner splits follow that arm's placement:
+
+    uv run python scripts/build_gm_cv.py --box-arm mcsdc --boxes data/generated/stageB_all_mcsdc \
+        --out data/generated/gm_cv_mcsdc --folds-from data/generated/gm_cv/folds.tsv
 """
 
 from __future__ import annotations
@@ -69,6 +75,12 @@ STAGE_A_COLS = (
     "on_screen_fraction",
     "clock_ok",
 )
+
+
+def set_paths(out: Path, box_arm: str, boxes: Path) -> None:
+    """Point the module at another CV directory / box set (the functions read these globals)."""
+    global OUT, BOX_ARM, BOXES
+    OUT, BOX_ARM, BOXES = out, box_arm, boxes
 
 
 def load_placement() -> pl.DataFrame:
@@ -261,7 +273,15 @@ def build_inner(
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--force", action="store_true", help="rewrite the frozen folds.tsv")
+    ap.add_argument("--out", type=Path, default=OUT, help="CV directory")
+    ap.add_argument("--box-arm", default=BOX_ARM, help="regqa arm whose placement gates runs")
+    ap.add_argument("--boxes", type=Path, default=BOXES, help="directory of mask_*.p boxes")
+    ap.add_argument("--folds-from", type=Path, help="copy this frozen folds.tsv if --out has none")
     args = ap.parse_args(argv)
+    set_paths(args.out, args.box_arm, args.boxes)
+    if args.folds_from and not (OUT / "folds.tsv").is_file():
+        OUT.mkdir(parents=True, exist_ok=True)
+        (OUT / "folds.tsv").write_bytes(args.folds_from.read_bytes())
     params = load_conservative_config()
     OUT.mkdir(parents=True, exist_ok=True)
 

@@ -5,7 +5,9 @@ from hcpet.regqa (edge_frac, bilaterality, blob structure, motion localisation, 
 Covers the full 725-run cohort plus the topup-corrected arm, so the same runs can be
 compared before/after correction.
 
-    uv run python scripts/analysis_regqa.py [--jobs 16]
+    uv run python scripts/analysis_regqa.py [--jobs 16] [--arms mcsdc,...]
+
+--arms rescans only the named arms and keeps every other arm's rows from the existing table.
 """
 
 from __future__ import annotations
@@ -25,14 +27,24 @@ SOURCES = {
     "reregistered": "stageB_all_syn",  # Affine + SyNAggro re-extraction, deepMReye 0.3
     "v050": "stageB_all_v050",  # the same registration, cut by deepMReye 0.5.0
     "topup_corrected": "stageB_pa_corr/masks",
+    "mcsdc": "stageB_all_mcsdc",  # realigned + topup, one resampling (docs/preproc7t.md)
 }
 
 
 def main(argv: list[str]) -> int:
     jobs = int(argv[argv.index("--jobs") + 1]) if "--jobs" in argv else 16
+    only = set(argv[argv.index("--arms") + 1].split(",")) if "--arms" in argv else None
+    if only and (unknown := only - SOURCES.keys()):
+        raise SystemExit(f"unknown arms {sorted(unknown)}; known: {sorted(SOURCES)}")
     OUT.mkdir(parents=True, exist_ok=True)
     frames = []
+    if only and (OUT / "boxes.parquet").is_file():
+        kept = pl.read_parquet(OUT / "boxes.parquet").filter(~pl.col("arm").is_in(sorted(only)))
+        print(f"  keeping {kept.height} rows of arms {sorted(set(kept['arm']))}", flush=True)
+        frames.append(kept)
     for arm, dirname in SOURCES.items():
+        if only and arm not in only:
+            continue
         paths = sorted((regqa.GEN / dirname).glob("mask_*.p"))
         if not paths:
             print(f"  {arm}: no masks under {dirname}; skip", flush=True)

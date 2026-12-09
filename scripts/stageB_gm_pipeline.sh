@@ -10,6 +10,7 @@
 #   bash scripts/stageB_gm_pipeline.sh stage1                   smoke, pretrained x5, A x5, score
 #   bash scripts/stageB_gm_pipeline.sh stage2a                  regime checks on fold 0's inner split
 #   bash scripts/stageB_gm_pipeline.sh stage2b [SEED]           the 2a winner (R, lr 6e-5) on 5 folds, score
+#   bash scripts/stageB_gm_pipeline.sh stage2b_mcsdc [SEED]     2b on the realigned + topup boxes (docs/preproc7t.md)
 #   bash scripts/stageB_gm_pipeline.sh stage2c                  leave-one-movie-out fits on fold 0, score
 #   bash scripts/stageB_gm_pipeline.sh stage2d                  per-encoding check on fold 0's inner split
 #   (train ... [STEPS] [TAG] [TRAINER FLAGS...] passes extra flags to stageB_gm_train.py,
@@ -177,6 +178,15 @@ case "${1:-}" in
     seed=${2:-0}
     for f in 0 1 2 3 4; do train_one R "$seed" "$f" "" lr6e-5 --lr 6e-5 || exit 1; done
     uv run python scripts/score_gm_cv.py --trained A_all_R_lr6e-5 ;;
+  stage2b_mcsdc)
+    # docs/preproc7t.md (2026-12-08): stage 2b's recipe on the realigned + topup-corrected boxes
+    # (stageB_all_mcsdc), same frozen folds (gm_cv_mcsdc, built by build_gm_cv.py --box-arm
+    # mcsdc). Pretrained deepMReye is re-predicted on the same boxes so both baselines see them.
+    seed=${2:-0}; CV=data/generated/gm_cv_mcsdc
+    for f in 0 1 2 3 4; do train_one R "$seed" "$f" "" lr6e-5_mcsdc --lr 6e-5 || exit 1; done
+    for f in 0 1 2 3 4; do train_one pretrained "$seed" "$f" "" mcsdc || exit 1; done
+    uv run python scripts/score_gm_cv.py --cv-dir "$CV" --trained A_all_R_lr6e-5_mcsdc \
+      --pretrained pretrained_mcsdc --html results/dashboard/dash_gm_cv_mcsdc.html ;;
   stage2c)
     # Leave one movie out on fold 0 (seed 0): train on three movies, predict the fourth for
     # the outer test subjects; compared with the in-movie fold-0 model (stage 2a's a3).

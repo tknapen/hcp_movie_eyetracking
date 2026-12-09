@@ -1,0 +1,141 @@
+# HCP 7T movie EPIs -> realigned + topup-corrected (one resampling) -> deepMReye boxes.
+# Design and decisions: docs/preproc7t.md. Config: configs/preproc7t.yaml.
+#
+#   uv run python scripts/preproc7t_runs.py                      # the run table (once)
+#   uv run snakemake -s workflow/preproc7t/Snakefile -n          # dry run
+#   uv run snakemake -s workflow/preproc7t/Snakefile --cores 40 --resources mem_gb=600 \
+#       --config subset=cv --keep-going                          # CV runs first (subset: cv|rest|all)
+#
+# Per session: topup. Per run: moco (mcflirt to SBRef) -> resample (flirt SBRef->same-PE SE,
+# convertwarp with topup, one applywarp per volume, x Jacobian) -> extract (deepMReye box).
+# Priorities favour extraction so corrected 4D series do not pile up on local scratch.
+
+import polars as pl
+
+configfile: "configs/preproc7t.yaml"
+
+OUT = config["out_dir"]
+BOX = config["box_dir"]
+SCR = config["scratch"]
+FSL = config["fsl_dir"]
+PY = ".venv/bin/python"
+DME_PY = ".pixi/envs/deepmreye/bin/python"
+
+RUNS = pl.read_csv(f"{OUT}/runs.tsv", separator="\t", schema_overrides={"subject": pl.String})
+ROW = {r["run"]: r for r in RUNS.iter_rows(named=True)}
+SES: dict[str, list[str]] = {}
+for r in RUNS.iter_rows(named=True):
+    SES.setdefault(r["session"], []).append(r["run"])
+
+subset = config.get("subset", "all")
+if subset == "cv":
+    TARGET = RUNS.filter(pl.col("in_cv"))
+elif subset == "rest":
+    TARGET = RUNS.filter(~pl.col("in_cv"))
+elif subset == "all":
+    TARGET = RUNS
+else:  # a comma-separated list of run names (pilots)
+    TARGET = RUNS.filter(pl.col("run").is_in(subset.split(",")))
+TARGET_SES = sorted(set(TARGET["session"]))
+
+wildcard_constraints:
+    run=r"\d+_7T_tfMRI_MOVIE\d_(AP|PA)",
+    session=r"\d+_se[0-9a-f]{8}",
+
+
+rule all:
+    input:
+        expand(f"{BOX}/mask_{{run}}.p", run=TARGET["run"]),
+        expand(f"{OUT}/qc/{{session}}.json", session=TARGET_SES),
+
+
+rule topup:
+    input:
+        se_ap=lambda wc: ROW[SES[wc.session][0]]["se_ap"],
+        se_pa=lambda wc: ROW[SES[wc.session][0]]["se_pa"],
+    output:
+        f"{OUT}/topup/{{session}}/DONE",
+    log:
+        f"{OUT}/logs/topup/{{session}}.log",
+    params:
+        cnf=f"{FSL}/{config['topup_config']}",
+        trt=config["total_readout_time"],
+    resources:
+        mem_gb=config["mem_gb"]["topup"],
+    priority: 10
+    shell:
+        "bash scripts/preproc7t/topup_session.sh {input.se_ap} {input.se_pa} "
+        "{OUT}/topup/{wildcards.session} {params.trt} {params.cnf} > {log} 2>&1"
+
+
+rule moco:
+    input:
+        bold=lambda wc: ROW[wc.run]["bold"],
+        sbref=lambda wc: ROW[wc.run]["sbref"],
+    output:
+        done=temp(f"{SCR}/{{run}}/MOCO_DONE"),
+        par=f"{OUT}/runs/{{run}}/motion.par",
+    log:
+        f"{OUT}/logs/moco/{{run}}.log",
+    resources:
+        mem_gb=config["mem_gb"]["correct"],
+    priority: 20
+    shell:
+        "bash scripts/preproc7t/moco_run.sh {input.bold} {input.sbref} {SCR}/{wildcards.run} "
+        "{OUT}/runs/{wildcards.run} > {log} 2>&1"
+
+
+rule resample:
+    input:
+        bold=lambda wc: ROW[wc.run]["bold"],
+        sbref=lambda wc: ROW[wc.run]["sbref"],
+        topup=lambda wc: f"{OUT}/topup/{ROW[wc.run]['session']}/DONE",
+        moco=f"{SCR}/{{run}}/MOCO_DONE",
+    output:
+        bold4d=temp(f"{SCR}/{{run}}/bold_mcsdc.nii"),
+        dc=f"{OUT}/runs/{{run}}/sbref_dc.nii.gz",
+        mean=f"{OUT}/runs/{{run}}/mean.nii.gz",
+    log:
+        f"{OUT}/logs/resample/{{run}}.log",
+    params:
+        enc=lambda wc: ROW[wc.run]["encoding"],
+        top=lambda wc: f"{OUT}/topup/{ROW[wc.run]['session']}",
+    resources:
+        mem_gb=config["mem_gb"]["resample"],
+    priority: 30
+    shell:
+        "bash scripts/preproc7t/resample_run.sh {input.bold} {input.sbref} {params.enc} {params.top} "
+        "{SCR}/{wildcards.run} {OUT}/runs/{wildcards.run} {output.bold4d} {config[interp]} > {log} 2>&1 "
+        "&& rm -f {SCR}/{wildcards.run}/mcf.mat/MAT_* {SCR}/{wildcards.run}/mcf.par "
+        "&& rmdir {SCR}/{wildcards.run}/mcf.mat"
+
+
+rule extract:
+    input:
+        f"{SCR}/{{run}}/bold_mcsdc.nii",
+    output:
+        f"{BOX}/mask_{{run}}.p",
+    log:
+        f"{OUT}/logs/extract/{{run}}.log",
+    threads: 2
+    resources:
+        mem_gb=config["mem_gb"]["extract"],
+    priority: 50
+    shell:
+        "ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS={threads} {DME_PY} scripts/preproc7t/extract_box.py "
+        "{input} {wildcards.run} {BOX} {SCR}/{wildcards.run}/dme > {log} 2>&1"
+
+
+rule qc_session:
+    input:
+        lambda wc: [f"{OUT}/runs/{r}/sbref_dc.nii.gz" for r in SES[wc.session]],
+        lambda wc: [f"{OUT}/runs/{r}/motion.par" for r in SES[wc.session]],
+    output:
+        f"{OUT}/qc/{{session}}.json",
+    log:
+        f"{OUT}/logs/qc/{{session}}.log",
+    resources:
+        mem_gb=config["mem_gb"]["qc"],
+    priority: 5
+    shell:
+        "{PY} scripts/preproc7t/qc_session.py {wildcards.session} {OUT} > {log} 2>&1"

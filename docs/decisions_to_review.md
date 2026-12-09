@@ -69,6 +69,34 @@ tol 5 ms. Plan-derived, not tuned to this data. **Reflect:** any you want revisi
 *Added on restart (2026-08-20), from the July production phase — details in
 `stageB_production.md`:*
 
+## ★★26. The boxes were cut from raw EPIs; a realign + topup pipeline replaces them (2026-12-08)
+Matthias suspected it, and it is true: until 2026-12-08 every deepMReye box (`stageB_all`,
+`_syn`, `_v050`, the PA salvage) was cut from the **unprocessed** EPIs. There was no head-motion
+correction and no distortion correction. deepMReye registers only the run's mean image, so head
+motion within a run moves the eyes through the fixed box.
+
+In a 40-run pilot, realignment raised eyeball tSNR in 40 of 40 runs (median ×1.36). Every result
+up to ★★25 is therefore a raw-EPI result, the PA diagnosis of ★★23 included.
+
+You approved the design: SBRef two-step, Snakemake, and "adopt it, just rerun the CV". The
+details are in `docs/preproc7t.md`. I took these decisions overnight on my own:
+- **Topup config:** FSL's `b02b0_7T.cnf`, with all 3 + 3 SE volumes (HCP's recipe). Using
+  one pair would have been about 3× cheaper; I kept HCP's recipe.
+- **Topup padding:** 85 slices is odd and the 7T schedule subsamples by 2. HCP drops the
+  bottom slice, but here that slice is orbit tissue, so I **pad one copy of the top slice**
+  instead and crop it off afterwards.
+- **Total readout time:** **0.0413 s** (0.32 ms × 129). It does not change the displacement in
+  voxels, only topup's regularisation weight. The 2026-08 PA experiment used 0.0208.
+- **Interpolation:** **spline**, as HCP does. It runs in memory (`resample_series.py`), which
+  matches FSL's applywarp to r = 0.999997 at half the cost.
+- **Jacobian:** modulation is applied. deepMReye's per-voxel z-scoring cancels it anyway.
+- **Scope:** all 725 runs, the 650 CV runs first.
+- **Eligibility:** regqa's placement gate is rerun on the new boxes (arm `mcsdc`). The CV keeps
+  the frozen folds, so old and new results pair subject by subject.
+- **Pretrained baseline:** re-predicted on the new boxes (`pretrained_mcsdc`).
+
+**Results:** pending; see `docs/preproc7t.md` § Results.
+
 ## ★★25. Stage 2d: per-encoding training does not pay off; the per-encoding question is closed (2026-12-07)
 Fold 0, inner split, 12 PA subjects. The rule fixed in advance needed at least +0.03 on PA with
 at least 9 of 12 subjects better. No arm reached it:

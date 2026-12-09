@@ -46,3 +46,6 @@ notebooks/__marimo__/
 
 # --- macOS resource forks (share is mounted on Macs too) ---
 ._*
+
+# Snakemake state (workflow/preproc7t)
+.snakemake/
