@@ -13,6 +13,7 @@
 #   bash scripts/stageB_gm_pipeline.sh stage2b_mcsdc [SEED]     2b on the realigned + topup boxes (docs/preproc7t.md)
 #   bash scripts/stageB_gm_pipeline.sh stage2c                  leave-one-movie-out fits on fold 0, score
 #   bash scripts/stageB_gm_pipeline.sh stage2d                  per-encoding check on fold 0's inner split
+#   bash scripts/stageB_gm_pipeline.sh stage2d_mcsdc            the same check on the realigned + topup boxes, plus AP only
 #   (train ... [STEPS] [TAG] [TRAINER FLAGS...] passes extra flags to stageB_gm_train.py,
 #    e.g. --inner --loader ram --flip-y --lr 6e-5 --epochs 5; flags need a TAG)
 #
@@ -214,5 +215,32 @@ case "${1:-}" in
     # d2 must also beat its own control (same steps on all runs) on PA
     uv run python scripts/compare_gm_val.py --ref A_all_R_ALLft --models A_all_R_PAft \
       --encoding PA --out "$CV/scores/stage2d_seed0_fold0_PA_vs_ALLft.tsv" ;;
-  *) sed -n '2,25p' "$0"; exit 2 ;;
+  stage2d_mcsdc)
+    # Stage 2d repeated on the realigned + topup boxes (PI, 2026-12-09), against 2b_mcsdc's
+    # fold-0 model and decided by the same pre-registered rule (compare_gm_val.py). Adds d4, an
+    # AP-only model, so that both encodings get a model of their own:
+    #   d1 PAonly  R at lr 6e-5 on PA runs only, checkpoint picked on PA
+    #   d2 PAft    2b_mcsdc's fold-0 checkpoint + 6k steps on PA runs only (lr 2e-5), picked on PA
+    #   d3 ALLft   the control for d2: the same 6k steps on all runs, picked on all
+    #   d4 APonly  R at lr 6e-5 on AP runs only, checkpoint picked on AP
+    # gm_cv_mcsdc's inner split differs from gm_cv's by one subject, so these models are
+    # compared only with the mcsdc reference, never with the raw-box 2d models.
+    CV=data/generated/gm_cv_mcsdc; REF=A_all_R_lr6e-5_mcsdc
+    INIT=$OUT/$REF/seed0/fold0/model_inference.weights.h5
+    [ -f "$INIT" ] || { echo "FATAL: run stage2b_mcsdc first ($INIT is missing)"; exit 1; }
+    FT="--no-flip-y --init-weights $INIT --lr 2e-5 --epochs 3"
+    train_one R 0 0 "" PAonly_mcsdc --lr 6e-5 --train-encoding PA --select PA || exit 1
+    train_one R 0 0 "" PAft_mcsdc $FT --train-encoding PA --select PA || exit 1
+    train_one R 0 0 "" ALLft_mcsdc $FT || exit 1
+    train_one R 0 0 "" APonly_mcsdc --lr 6e-5 --train-encoding AP --select AP || exit 1
+    CMP=(uv run python scripts/compare_gm_val.py --cv-dir "$CV")
+    for enc in PA AP all; do
+      "${CMP[@]}" --ref $REF --encoding "$enc" \
+        --models A_all_R_PAonly_mcsdc A_all_R_PAft_mcsdc A_all_R_ALLft_mcsdc A_all_R_APonly_mcsdc \
+        || exit 1
+    done
+    # d2 must also beat its own control (same steps on all runs) on PA
+    "${CMP[@]}" --ref A_all_R_ALLft_mcsdc --models A_all_R_PAft_mcsdc \
+      --encoding PA --out "$CV/scores/stage2d_seed0_fold0_PA_vs_ALLft.tsv" ;;
+  *) sed -n '2,26p' "$0"; exit 2 ;;
 esac

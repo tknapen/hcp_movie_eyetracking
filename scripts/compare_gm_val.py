@@ -12,6 +12,8 @@ gain over the pooled reference is >= +0.03 with at least 9 of 12 subjects better
 
     uv run python scripts/compare_gm_val.py --ref A_all_R_lr6e-5 \
         --models A_all_R_PAonly A_all_R_PAft --encoding PA
+    uv run python scripts/compare_gm_val.py --cv-dir data/generated/gm_cv_mcsdc \
+        --ref A_all_R_lr6e-5_mcsdc --models A_all_R_APonly_mcsdc --encoding AP
 """
 
 from __future__ import annotations
@@ -27,8 +29,7 @@ import polars as pl
 from hcpet.gmeval import paired_wilcoxon
 
 ROOT = Path("data/generated/stageB_gm")
-CV = Path("data/generated/gm_cv")
-SCORES = CV / "scores"
+CV = Path("data/generated/gm_cv")  # --cv-dir: gm_cv_mcsdc for the realigned + topup boxes
 MIN_GAIN, MIN_BETTER = 0.03, 9
 
 
@@ -68,10 +69,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--encoding", choices=("all", "AP", "PA"), default="all")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--fold", type=int, default=0)
-    ap.add_argument("--out", type=Path, default=None, help="TSV path (default: under scores/)")
+    ap.add_argument(
+        "--cv-dir", type=Path, default=CV, help="CV tree with inner/ (default: %(default)s)"
+    )
+    ap.add_argument("--out", type=Path, default=None, help="TSV path (default: <cv-dir>/scores/)")
     args = ap.parse_args(argv)
     val = pl.read_csv(
-        CV / "inner" / f"seed{args.seed}" / f"fold{args.fold}" / "val.csv",
+        args.cv_dir / "inner" / f"seed{args.seed}" / f"fold{args.fold}" / "val.csv",
         schema_overrides={"subject": pl.String},
     )
     ref = subject_scores(args.ref, val, args.seed, args.fold, args.encoding)
@@ -99,7 +103,10 @@ def main(argv: list[str] | None = None) -> int:
             }
         )
     tab = pl.DataFrame(rows)
-    out = args.out or SCORES / f"stage2d_seed{args.seed}_fold{args.fold}_{args.encoding}.tsv"
+    out = (
+        args.out
+        or args.cv_dir / "scores" / f"stage2d_seed{args.seed}_fold{args.fold}_{args.encoding}.tsv"
+    )
     out.parent.mkdir(parents=True, exist_ok=True)
     tab.write_csv(out, separator="\t")
     with pl.Config(tbl_cols=20, tbl_width_chars=200, float_precision=3):
