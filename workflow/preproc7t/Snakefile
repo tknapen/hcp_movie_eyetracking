@@ -3,7 +3,7 @@
 #
 #   uv run python scripts/preproc7t_runs.py                      # the run table (once)
 #   uv run snakemake -s workflow/preproc7t/Snakefile -n          # dry run
-#   uv run snakemake -s workflow/preproc7t/Snakefile --cores 70 --resources mem_gb=600 pre_mem_gb=110 \
+#   uv run snakemake -s workflow/preproc7t/Snakefile --cores 70 --resources mem_gb=600 pre_mem_gb=200 \
 #       --config subset=cv --keep-going                          # CV runs first (subset: cv|rest|all)
 #
 # Per session: topup. Per run: moco (mcflirt to SBRef) -> resample (flirt SBRef->same-PE SE,
@@ -121,8 +121,8 @@ rule extract:
         f"{BOX}/mask_{{run}}.p",
     log:
         f"{OUT}/logs/extract/{{run}}.log",
-    # ITK-threaded registration + 4D resampling: more threads release the 70 GB sooner
-    threads: 8
+    # ITK-threaded registration + 4D resampling; 4 threads balance cores against memory-time
+    threads: 4
     resources:
         mem_gb=config["mem_gb"]["extract"],
     priority: 50

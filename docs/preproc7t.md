@@ -52,9 +52,10 @@ Per **run** — `moco_run.sh`, `resample_run.sh`:
    encoding (both distorted alike, so a rigid fit is enough).
 3. `convert_xfm -concat rbm_k sbref2se`, then `convertwarp --rel --premat --warp1=warp_k`:
    one static warp SBRef -> undistorted SE space (k = that SE volume's index in topup).
-4. Per volume `applywarp --rel --interp=spline --premat=MAT_t -w static`: motion,
-   SBRef->SE and topup composed into **one** interpolation. Then x Jacobian_k (intensity
-   correction for the stretched/compressed voxels; `merge_volumes.py`).
+4. Per volume, the equivalent of `applywarp --rel --interp=spline --premat=MAT_t -w static`:
+   motion, SBRef->SE and topup composed into **one** interpolation, then x Jacobian_k (intensity
+   correction for the stretched/compressed voxels). `resample_series.py` does this in memory
+   with scipy's cubic B-spline (r = 0.999997 against FSL's applywarp, about half the time).
 5. deepMReye 0.5.0 `run_participant` on the result (`extract_box.py`) ->
    `data/generated/stageB_all_mcsdc/mask_<run>.p` + `report_<run>.html`, same names as before.
 
@@ -64,8 +65,60 @@ corrected mean. The 4D corrected series (~5 GB float32) lives on local scratch o
 box is cut.
 
 QC (`qc_session.py`, `qc_report.py` -> `dash_preproc7t.html`): motion per run; per session the
-AP vs PA SBRef agreement inside the eyes and the head, rigid-only vs after topup (topup should
-bring the two encodings together); every deepMReye report linked.
+residual AP vs PA offset (6-dof flirt, mean displacement over the head) rigid-only vs after
+topup, and topup's own SE consistency; eye/brain signal ratio per encoding; every deepMReye
+report linked.
+
+### Running it: memory decides the speed, not cores
+
+```
+uv run snakemake -s workflow/preproc7t/Snakefile --cores 70 \
+    --resources mem_gb=600 pre_mem_gb=200 --keep-going --rerun-incomplete --config subset=cv
+```
+
+Each job reserves its measured peak RSS (`configs/preproc7t.yaml`, measured 2026-12-09):
+
+| step | peak RSS | wall time on a loaded node |
+|---|---|---|
+| topup | 0.6 GB | about 25 min, single-threaded |
+| mcflirt | 15.5 GB | about 6 min |
+| resample | 7.9 GB | about 9.5 min |
+| deepMReye extraction, stock | 66.7 GB | 341 s at 8 ITK threads, 439 s at 4 |
+| deepMReye extraction, chunked (used) | 22.2 GB | 416 s at 4 threads |
+
+The resampled 4D series (5.3 GB float32) waits on `/scratch` until its box is cut. That is
+3.4 TB if extraction falls behind, against 2.9 TB of disk.
+
+Two lessons from the first full run on 2026-12-09:
+
+* **Big jobs need their own pool.** With a single memory pool, Snakemake never ran an
+  extraction in 4.5 h: freed memory always went to the next 10–16 GB job first.
+  `pre_mem_gb` caps topup, moco and resample (and qc) so that extraction always has room. Before that fix, topup had also starved: ranked below moco, with 6 GB reserved.
+* **Interrupting the workflow is not free.** A shutdown can catch a resample job after its
+  cleanup deleted `mcf.mat/` but before Snakemake recorded it as complete.
+  `resample_run.sh` now restores the matrices from `runs/<run>/mcf_mats.tar.gz`. Likewise
+  `moco_run.sh` removes a stale `mcf.mat/`, because mcflirt would otherwise write to `mcf.mat+/`.
+
+`/` and `/tmp` on this node are tmpfs (RAM): keep `mem_gb` below what is actually free.
+
+### Chunked extraction: same boxes, a third of the memory
+
+After each of its three registrations, deepMReye resamples the whole series with
+`ants.apply_transforms(imagetype=3)`. ANTsPy clones the moving 4D to float64 twice (input and
+output buffer) and writes a float64 output, which comes to 67 GB for a 921-volume 7T run.
+`antsApplyTransforms -e 3` resamples every volume independently. So `extract_box.py` makes the
+same call 100 volumes at a time (`HCPET_DME_CHUNK`), reassembles the series with the first
+chunk's header and then runs deepMReye's own `run_participant` unchanged.
+
+Verified 2026-12-09 on a 100-volume run (chunk size 30, so the short last chunk is covered too):
+
+* Single-threaded with a fixed `ANTS_RANDOM_SEED`, the chunked box is **bit-identical** to the
+  stock box.
+* Stock deepMReye is not reproducible with multithreaded ANTs. Two stock runs give
+  r = 0.9971, and stock against chunked gives 0.9960–0.9969, so chunking adds nothing beyond
+  that.
+
+The first 32 CV boxes were cut by the stock path, the rest by the chunked one.
 
 ## Decisions taken without the PI (2026-12-08, overnight; all in decisions_to_review)
 
