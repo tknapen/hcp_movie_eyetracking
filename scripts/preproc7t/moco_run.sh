@@ -7,7 +7,9 @@ set -euo pipefail
 source "$(dirname "$0")/fsl_env.sh"
 BOLD=$1 SBREF=$2 W=$3 KEEP=$4
 mkdir -p "$W" "$KEEP"
-rm -f "$W"/mcf.mat/MAT_* 2>/dev/null || true
+# A killed earlier attempt can leave mcf.mat/ behind; mcflirt then writes to mcf.mat+/ instead.
+rm -f "$W"/mcf.mat/MAT_* "$W"/mcf.mat+/MAT_* 2>/dev/null || true
+rmdir "$W"/mcf.mat "$W"/mcf.mat+ 2>/dev/null || true
 FSLOUTPUTTYPE=NIFTI mcflirt -in "$BOLD" -reffile "$SBREF" -mats -plots -out "$W/mcf"
 rm -f "$W/mcf.nii"
 cp "$W/mcf.par" "$KEEP/motion.par"

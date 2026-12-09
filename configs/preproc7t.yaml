@@ -24,13 +24,15 @@ total_readout_time: 0.0413
 
 interp: spline   # HCP's choice (smooths less than trilinear); resample_series.py implements only this
 
-# Parallelism (snakemake --cores 70 --resources mem_gb=600): FSL steps are single-threaded.
+# Parallelism (snakemake --cores 70 --resources mem_gb=600 pre_mem_gb=110): FSL steps are
+# single-threaded. pre_mem_gb caps the upstream rules (topup, moco, resample, qc) so that the
+# 70 GB extraction jobs are never starved by a stream of smaller jobs (they were, 2026-12-09).
 # Memory, not cores, limits throughput, so each reservation is the measured peak RSS plus a
 # margin (2026-12-09, 920-volume runs): topup 0.6 GB, mcflirt 15.5 GB, resample_series 7.9 GB,
-# deepMReye 0.5.0 extraction ~56 GB.
+# deepMReye 0.5.0 extraction 66.7 GB (341 s at 8 ITK threads, 439 s at 4, on a loaded node).
 mem_gb:
   topup: 1
   correct: 16    # mcflirt holds input + realigned series (~15.5 GB at the end of a run)
   resample: 10   # the whole series in memory: uint16 in (~2.6 GB) + float32 out (~5.3 GB)
-  extract: 60
+  extract: 70
   qc: 8

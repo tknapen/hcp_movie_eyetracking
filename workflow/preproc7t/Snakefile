@@ -3,7 +3,7 @@
 #
 #   uv run python scripts/preproc7t_runs.py                      # the run table (once)
 #   uv run snakemake -s workflow/preproc7t/Snakefile -n          # dry run
-#   uv run snakemake -s workflow/preproc7t/Snakefile --cores 70 --resources mem_gb=600 \
+#   uv run snakemake -s workflow/preproc7t/Snakefile --cores 70 --resources mem_gb=600 pre_mem_gb=110 \
 #       --config subset=cv --keep-going                          # CV runs first (subset: cv|rest|all)
 #
 # Per session: topup. Per run: moco (mcflirt to SBRef) -> resample (flirt SBRef->same-PE SE,
@@ -62,6 +62,7 @@ rule topup:
         trt=config["total_readout_time"],
     resources:
         mem_gb=config["mem_gb"]["topup"],
+        pre_mem_gb=config["mem_gb"]["topup"],
     # above moco: one topup gates both runs of a session, and it is cheap in memory
     priority: 25
     shell:
@@ -80,6 +81,7 @@ rule moco:
         f"{OUT}/logs/moco/{{run}}.log",
     resources:
         mem_gb=config["mem_gb"]["correct"],
+        pre_mem_gb=config["mem_gb"]["correct"],
     priority: 20
     shell:
         "bash scripts/preproc7t/moco_run.sh {input.bold} {input.sbref} {SCR}/{wildcards.run} "
@@ -103,6 +105,7 @@ rule resample:
         top=lambda wc: f"{OUT}/topup/{ROW[wc.run]['session']}",
     resources:
         mem_gb=config["mem_gb"]["resample"],
+        pre_mem_gb=config["mem_gb"]["resample"],
     priority: 30
     shell:
         "bash scripts/preproc7t/resample_run.sh {input.bold} {input.sbref} {params.enc} {params.top} "
@@ -118,8 +121,8 @@ rule extract:
         f"{BOX}/mask_{{run}}.p",
     log:
         f"{OUT}/logs/extract/{{run}}.log",
-    # ITK-threaded registration + 4D resampling: more threads release the 60 GB sooner
-    threads: 4
+    # ITK-threaded registration + 4D resampling: more threads release the 70 GB sooner
+    threads: 8
     resources:
         mem_gb=config["mem_gb"]["extract"],
     priority: 50
@@ -138,6 +141,7 @@ rule qc_session:
         f"{OUT}/logs/qc/{{session}}.log",
     resources:
         mem_gb=config["mem_gb"]["qc"],
+        pre_mem_gb=config["mem_gb"]["qc"],
     priority: 5
     shell:
         "{PY} scripts/preproc7t/qc_session.py {wildcards.session} {OUT} > {log} 2>&1"
