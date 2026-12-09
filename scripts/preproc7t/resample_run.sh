@@ -16,6 +16,11 @@ case "$ENC" in AP) k=$(cat "$TOP/ap_index") ;; PA) k=$(cat "$TOP/pa_index") ;; *
 SE=$TOP/se_${ENC}_first.nii.gz
 W=$(dirname "$OUT4D")/rs
 mkdir -p "$KEEP" "$W"
+# The resample rule deletes mcf.mat/ once this script succeeds; if Snakemake then still counts
+# the job as incomplete (an interrupted run), the rerun takes the matrices from the kept tarball.
+if ! ls "$MOCO"/mcf.mat/MAT_* >/dev/null 2>&1 && [ -f "$KEEP/mcf_mats.tar.gz" ]; then
+  tar -xzf "$KEEP/mcf_mats.tar.gz" -C "$MOCO"
+fi
 t0=$(date +%s)
 flirt -dof 6 -interp spline -in "$SBREF" -ref "$SE" -omat "$KEEP/sbref2se.mat" -out "$KEEP/sbref_rigid"
 convert_xfm -omat "$KEEP/sbref2warp.mat" -concat "$TOP/rbm_$k.mat" "$KEEP/sbref2se.mat"
