@@ -1,19 +1,30 @@
 """Plot functions return their Axes and draw what they are given (src/hcpet/viz.py)."""
 
+import itertools
+import json
+import re
+
 import matplotlib.pyplot as plt
 import numpy as np
 
 from hcpet.viz import (
+    _dodge,
+    html_legend,
+    plot_contour_overlay,
     plot_decoded_path,
     plot_deviation_by_flicker,
+    plot_dot_rows,
     plot_flicker_timeline,
+    plot_identity_scatter,
     plot_loo_scores,
     plot_median_path,
     plot_paired_scores,
     plot_removal_breakdown,
     plot_run_validity,
     plot_score_strips,
+    plot_step_hists,
     plot_sweep_param,
+    svg_line_panel,
 )
 
 
@@ -105,3 +116,111 @@ def test_plot_decoded_path_draws_three_series_per_axis():
     assert len(ax_x.lines) == 3 and len(ax_y.lines) == 3
     assert ax_x.get_title() == "s"
     plt.close("all")
+
+
+def test_plot_paired_scores_counts_subjects_above_the_line():
+    ax = plot_paired_scores({"a": 0.8, "b": 0.6, "c": 0.9}, {"a": 0.7, "b": 0.65, "c": 0.5})
+    note = next(t.get_text() for t in ax.texts if "above the line" in t.get_text())
+    assert note.startswith("2 of 3 above the line")
+    plt.close("all")
+
+
+def test_plot_score_strips_writes_medians_and_n_and_the_reference():
+    ax = plot_score_strips(
+        {"A": np.array([0.5, 0.7, 0.6]), "B": np.array([0.1, 0.3])},
+        ref=0.55,
+        ref_label="null",
+        show_n=True,
+    )
+    texts = [t.get_text() for t in ax.texts]
+    assert "0.60" in texts and "0.20" in texts and "null" in texts
+    assert [t.get_text() for t in ax.get_xticklabels()] == ["A\nn = 3", "B\nn = 2"]
+    plt.close("all")
+
+
+def test_plot_dot_rows_one_row_per_key_top_to_bottom():
+    ax = plot_dot_rows(
+        {"row1": {"m": 0.5, "n": 0.6}, "row2": {"m": 0.4}},
+        styles={"m": {"color": "k"}, "n": {"color": "r"}},
+        label="m",
+    )
+    ticks = sorted(ax.get_yticklabels(), key=lambda t: -t.get_position()[1])
+    assert [t.get_text() for t in ticks] == ["row1", "row2"]  # first key on top
+    plt.close("all")
+
+
+def test_plot_identity_scatter_legend_carries_each_groups_n():
+    g = {
+        "AP": (np.array([0.1, 0.2]), np.array([0.2, 0.3])),
+        "PA": (np.array([0.3]), np.array([0.1])),
+    }
+    ax = plot_identity_scatter(g, colors={"AP": "b", "PA": "r"}, note="x")
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == ["AP (n = 2)", "PA (n = 1)"]
+    plt.close("all")
+
+
+def test_plot_step_hists_legend_reports_n_and_median():
+    ax = plot_step_hists(
+        {"AP": np.array([1.0, 2.0, 3.0, np.nan]), "PA": np.array([4.0, 6.0])},
+        colors={"AP": "b", "PA": "r"},
+        bins=np.linspace(0, 7, 8),
+    )
+    labels = [t.get_text() for t in ax.get_legend().get_texts()]
+    assert labels == ["AP: n = 3, median 2.00", "PA: n = 2, median 5.00"]
+    plt.close("all")
+
+
+def test_plot_contour_overlay_one_contour_set_per_image():
+    img = np.zeros((20, 20))
+    img[5:15, 5:15] = 1
+    ax = plot_contour_overlay(
+        img, {"AP": img, "PA": img.T}, colors={"AP": "b", "PA": "r"}, level=0.5
+    )
+    assert len(ax.images) == 1
+    assert len(ax.collections) >= 2
+    plt.close("all")
+
+
+def test_dodge_spaces_labels_and_keeps_them_in_bounds():
+    out = _dodge([(100, "a"), (101, "b"), (300, "c"), (9, "d")], gap=12, lo=10, hi=400)
+    ys = sorted(y for y, _ in out)
+    assert all(b - a >= 12 - 1e-6 for a, b in itertools.pairwise(ys))
+    assert min(ys) >= 10 and max(ys) <= 400
+    assert {t: y for y, t in out}["c"] == 300  # a label with room stays put
+
+
+def test_svg_line_panel_carries_series_for_the_hover_layer():
+    svg = svg_line_panel(
+        [
+            {
+                "x": [0, 1000, 2000],
+                "y": [0.1, 0.2, float("nan")],
+                "color": "red",
+                "label": "a",
+                "end": "a",
+            },
+            {"x": [0, 2000], "y": [0.3, 0.4], "color": "blue", "dash": True},
+        ],
+        x_max=2000,
+        y_range=(0.0, 0.5),
+        ylabel="r",
+        hlines=[(0.25, "null", "green")],
+        aria="test",
+    )
+    assert svg.count("<polyline") == 2 and 'stroke-dasharray="5 3"' in svg
+    data = json.loads(
+        re.search(r'data-series="([^"]*)"', svg)
+        .group(1)
+        .replace("&quot;", '"')
+        .replace("&amp;", "&")
+    )
+    assert [d["label"] for d in data] == ["a"]  # unlabelled series are drawn, not listed
+    assert data[0]["y"][2] is None
+    assert ">null</text>" in svg and ">a</text>" in svg
+
+
+def test_html_legend_lists_every_item():
+    out = html_legend(
+        [{"label": "AP <runs>", "color": "blue"}, {"label": "ref", "color": "grey", "dash": True}]
+    )
+    assert out.count("<span") == 2 and "AP &lt;runs&gt;" in out

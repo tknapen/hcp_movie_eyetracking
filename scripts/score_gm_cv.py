@@ -17,7 +17,9 @@ prediction for it, the prediction is scored against the subject's own conservati
               compared only on subjects it never trained on (prod_fair)
 
 Writes data/generated/gm_cv/scores/{run_scores,subject_scores,summary,paired,offline,
-ceiling,folds_fit}.tsv and results/dashboard/dash_gm_cv.html.
+ceiling,folds_fit}.tsv and results/dashboard/dash_gm_cv.html. ``--from-scores`` only redraws
+the dashboard from the run_scores, offline, ceiling and folds_fit tables already written
+(nothing is rescored or overwritten).
 
     uv run python scripts/score_gm_cv.py
 """
@@ -46,7 +48,19 @@ from hcpet.gmeval import (
     score_run,
     subject_bootstrap_ci,
 )
-from hcpet.viz import plot_decoded_path, plot_paired_scores, plot_score_strips
+from hcpet.viz import (
+    ENC,
+    INK,
+    MUTED,
+    NULL_C,
+    STYLE,
+    plot_decoded_path,
+    plot_dot_rows,
+    plot_identity_scatter,
+    plot_paired_scores,
+    plot_score_strips,
+    plot_step_hists,
+)
 
 plt.switch_backend("Agg")
 
@@ -58,12 +72,15 @@ PROD_DIRS = [GEN / "stageB_mm_syn" / "pred", GEN / "salvage_syn" / "pred"]
 NTR = {"MOVIE1": 921, "MOVIE2": 918, "MOVIE3": 915, "MOVIE4": 901}
 SUBJ = {"subject": pl.String}
 TRAINED = "A_all_A"
+PRETRAINED = "pretrained"  # --pretrained: the pretrained baseline's model dir
 LABEL = {
     "A_all_A": "A fine-tuned",
     "A_all_R": "R fine-tuned (regime)",
     "A_all_R@cal": "R fine-tuned, calibrated",
     "A_all_R_lr6e-5": "R fine-tuned (regime, lr 6e-5)",
     "A_all_R_lr6e-5@cal": "R fine-tuned, calibrated",
+    "A_all_R_lr6e-5_mcsdc": "R fine-tuned (new boxes)",
+    "A_all_R_lr6e-5_mcsdc@cal": "R fine-tuned, calibrated (new boxes)",
     "pretrained": "pretrained",
     "median": "median (null)",
     "production": "production",
@@ -115,12 +132,16 @@ def r_xy(a: np.ndarray, b: np.ndarray, mask: np.ndarray, min_n: int) -> float:
     return float(np.mean([pearson_finite(a[:, i], b[:, i], mask, min_n=min_n) for i in (0, 1)]))
 
 
-def fig_html(fig: plt.Figure) -> str:
+def fig_html(fig: plt.Figure, alt: str = "") -> str:
+    """The figure as an embedded SVG image (vector: sharp at any zoom)."""
     b = io.BytesIO()
-    fig.savefig(b, format="png", dpi=110, bbox_inches="tight")
+    fig.savefig(b, format="svg", bbox_inches="tight")
     plt.close(fig)
     data = base64.b64encode(b.getvalue()).decode()
-    return f'<img style="max-width:100%" src="data:image/png;base64,{data}"/>'
+    return (
+        f'<img style="max-width:100%;height:auto" alt="{html.escape(alt)}" '
+        f'src="data:image/svg+xml;base64,{data}"/>'
+    )
 
 
 def table_html(df: pl.DataFrame, digits: int = 3) -> str:
@@ -282,8 +303,8 @@ def paired(runs: pl.DataFrame, models: list[str]) -> pl.DataFrame:
     rows = []
     pairs = [
         (TRAINED, "median"),
-        (TRAINED, "pretrained"),
-        ("pretrained", "median"),
+        (TRAINED, PRETRAINED),
+        (PRETRAINED, "median"),
         (TRAINED, "production"),
     ]
     pairs = [p for p in pairs if all(m in [*models, "median", "production"] for m in p)]
@@ -493,11 +514,37 @@ body{font-family:system-ui,sans-serif;max-width:1150px;margin:2em auto;padding:0
 table{border-collapse:collapse;font-size:12px;margin:.6em 0}td,th{border:1px solid #ccc;padding:3px 7px;text-align:right}
 th{background:#f3f3f3}td:first-child,th:first-child{text-align:left}h2{margin-top:1.8em;border-bottom:1px solid #ddd}
 .v{background:#f6f9ff;border-left:4px solid #36c;padding:.6em 1em}.note{color:#555;font-size:13px}
+.cap{color:#555;font-size:13px;margin:.2em 0 1.2em;max-width:80ch}
+.key{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 4px 0 8px;vertical-align:-1px}
+img{display:block;margin:.6em 0}
 """
 
 
+def describe(pretrained: str) -> str:
+    """The dashboard's opening note: what was trained, on which boxes, and how it is tested."""
+    test = (
+        "Test: each held-out GOOD run against the subject's <b>own</b> conservative gaze, "
+        "movie-content TRs, per subject the Fisher-z mean over runs (and over seeds). The "
+        "offline experiment's median is used only as validation."
+    )
+    if TRAINED == "A_all_A":
+        return (
+            "Label: trace A, the in-scanner GOOD group median (PI, 2026-12-05). Recipe: Nau et al. "
+            "2025 (1 × 5000 steps, lr 2e-6, augmentation, batch 8), deepMReye 0.5.0 from "
+            "datasets_1to6.h5, on v050 eye boxes. 5 subject-grouped folds (seed 0); each fold's "
+            "median and training scans exclude its test subjects. " + test
+        )
+    return (
+        f"Model under evaluation: <b>{html.escape(LABEL[TRAINED])}</b> (<code>{TRAINED}</code>), "
+        f"trained on trace A, the in-scanner GOOD group median; pretrained baseline "
+        f"<code>{html.escape(pretrained)}</code>; CV directory <code>{html.escape(str(CV))}</code>. "
+        "5 subject-grouped folds per seed; each fold's median and training scans exclude its "
+        "test subjects. " + test
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
-    global TRAINED, CV
+    global TRAINED, CV, PRETRAINED
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--include-tags", action="store_true", help="also score tagged dirs (smoke)")
     ap.add_argument("--html", type=Path, default=Path("results/dashboard/dash_gm_cv.html"))
@@ -511,9 +558,15 @@ def main(argv: list[str] | None = None) -> int:
         help="model dir of the pretrained baseline (e.g. pretrained_mcsdc for other boxes); "
         "with a non-default value only it and --trained are scored",
     )
+    ap.add_argument(
+        "--from-scores",
+        action="store_true",
+        help="redraw the dashboard from <cv-dir>/scores (rescore nothing, write no table)",
+    )
     args = ap.parse_args(argv)
-    TRAINED, CV = args.trained, args.cv_dir
-    LABEL.setdefault(TRAINED, "A fine-tuned")
+    TRAINED, CV, PRETRAINED = args.trained, args.cv_dir, args.pretrained
+    LABEL.setdefault(TRAINED, TRAINED)
+    LABEL.setdefault(TRAINED + CAL, f"{LABEL[TRAINED]}, calibrated")
     only = None
     if args.pretrained != "pretrained":
         LABEL[args.pretrained] = "pretrained"
@@ -525,20 +578,29 @@ def main(argv: list[str] | None = None) -> int:
     out = CV / "scores"
     out.mkdir(parents=True, exist_ok=True)
 
-    runs = score_runs(models, min_n)
-    runs.write_csv(out / "run_scores.tsv", separator="\t")
-    subj = subject_scores(runs)
-    subj.write_csv(out / "subject_scores.tsv", separator="\t")
-    summ = summary(runs, models)
-    summ.write_csv(out / "summary.tsv", separator="\t")
-    pr = paired(runs, models)
-    pr.write_csv(out / "paired.tsv", separator="\t")
-    off = offline_validation(runs, models, min_n)
-    off.write_csv(out / "offline.tsv", separator="\t")
-    ceil = test_retest_ceiling(runs, min_n)
-    ceil.write_csv(out / "ceiling.tsv", separator="\t")
-    fits = fit_info(models)
-    fits.write_csv(out / "folds_fit.tsv", separator="\t")
+    if args.from_scores:
+        read = lambda name, **kw: pl.read_csv(out / name, separator="\t", **kw)  # noqa: E731
+        runs = read("run_scores.tsv", schema_overrides=SUBJ)
+        models = [m for m in models if m in set(runs["model"])]
+        summ, pr = summary(runs, models), paired(runs, models)
+        off = read("offline.tsv")
+        ceil = read("ceiling.tsv", schema_overrides=SUBJ)
+        fits = read("folds_fit.tsv")
+    else:
+        runs = score_runs(models, min_n)
+        runs.write_csv(out / "run_scores.tsv", separator="\t")
+        subj = subject_scores(runs)
+        subj.write_csv(out / "subject_scores.tsv", separator="\t")
+        summ = summary(runs, models)
+        summ.write_csv(out / "summary.tsv", separator="\t")
+        pr = paired(runs, models)
+        pr.write_csv(out / "paired.tsv", separator="\t")
+        off = offline_validation(runs, models, min_n)
+        off.write_csv(out / "offline.tsv", separator="\t")
+        ceil = test_retest_ceiling(runs, min_n)
+        ceil.write_csv(out / "ceiling.tsv", separator="\t")
+        fits = fit_info(models)
+        fits.write_csv(out / "folds_fit.tsv", separator="\t")
     with pl.Config(tbl_rows=40, tbl_cols=20):
         print(summ.filter((pl.col("pool") == "good") & (pl.col("scope") == "content")))
         print(
@@ -552,19 +614,46 @@ def main(argv: list[str] | None = None) -> int:
     lines = verdict(pr)
     for v in lines:
         print(v.replace("<b>", "").replace("</b>", ""))
+    with plt.rc_context(STYLE):
+        page = dashboard(runs, models, summ, pr, off, ceil, fits, lines, args.pretrained)
+    args.html.parent.mkdir(parents=True, exist_ok=True)
+    args.html.write_text(page)
+    print(f"wrote {args.html}")
+    return 0
 
-    # ---------------- dashboard ----------------
-    shown = ["median", *models, "production"]
+
+def dashboard(
+    runs: pl.DataFrame,
+    models: list[str],
+    summ: pl.DataFrame,
+    pr: pl.DataFrame,
+    off: pl.DataFrame,
+    ceil: pl.DataFrame,
+    fits: pl.DataFrame,
+    lines: list[str],
+    pretrained: str,
+) -> str:
+    """The HTML page: verdict, tables and figures (drawn in the project style)."""
+    cal = TRAINED + CAL
+    rest = [m for m in models if m not in (TRAINED, cal)]
+    shown = ["median", *[m for m in (TRAINED, cal) if m in models], *rest, "production"]
+    lab = {m: LABEL.get(m, m) for m in shown}
+    A = lab[TRAINED]
+    colors = {lab["median"]: NULL_C, A: INK, lab.get(cal, cal): INK}
     good_c = lambda m, c="r_own": per_subject_all_enc(runs, "good", "content", m, c)  # noqa: E731
+    cap = lambda t: f"<p class='cap'>{t}</p>"  # noqa: E731
+    title = "Group-median deepMReye: cross-validation" + (
+        ", stage 1" if TRAINED == "A_all_A" else f": {html.escape(A)}"
+    )
     parts = [
-        f"<!doctype html><html><head><meta charset='utf-8'><title>Group-median deepMReye: CV stage 1</title><style>{CSS}</style></head><body>",
-        "<h1>Group-median deepMReye training: cross-validation, stage 1</h1>",
-        "<p class='note'>Label: trace A, the in-scanner GOOD group median (PI, 2026-12-05). "
-        "Recipe: Nau et al. 2025 (1 × 5000 steps, lr 2e-6, augmentation, batch 8), deepMReye 0.5.0 from "
-        "datasets_1to6.h5, on v050 eye boxes. 5 subject-grouped folds (seed 0); each fold's median and training "
-        "scans exclude its test subjects. Test: each held-out GOOD run against the subject's <b>own</b> "
-        "conservative gaze, movie-content TRs, per subject the Fisher-z mean over runs. The offline experiment's "
-        "median is used only as validation.</p>",
+        f"<!doctype html><html><head><meta charset='utf-8'><title>{title}</title><style>{CSS}</style></head><body>",
+        f"<h1>{title}</h1>",
+        f"<p class='note'>{describe(pretrained)}</p>",
+        "<p class='note'>In every figure: <span class='key' style='background:#191919'></span>"
+        f"the model under evaluation ({html.escape(A)}), <span class='key' style='background:{NULL_C}'>"
+        "</span>the group-median null, <span class='key' style='background:#9c9c9c'></span>"
+        f"other models; by encoding <span class='key' style='background:{ENC['AP']}'></span>AP, "
+        f"<span class='key' style='background:{ENC['PA']}'></span>PA.</p>",
         "<h2>Verdict (pre-registered rule, CV plan §7)</h2><div class='v'>"
         + "<br>".join(lines or ["no paired comparison available yet"])
         + "</div>",
@@ -573,6 +662,52 @@ def main(argv: list[str] | None = None) -> int:
     parts += [
         "<h2>Scores, GOOD test pool, content TRs</h2>",
         table_html(s1.drop("pool", "scope", "amp_x", "amp_y", "euc_rescaled_dva")),
+    ]
+    null_r = good_c("median")
+    # three panels side by side while the columns fit; with more models, one per row
+    wide = len([m for m in shown if good_c(m)]) <= 5
+    fig, axs = plt.subplots(
+        *((1, 3) if wide else (3, 1)),
+        figsize=(16, 4.8) if wide else (11, 14),
+        constrained_layout=True,
+    )
+    plot_score_strips(
+        {lab[m]: np.array(list(good_c(m).values())) for m in shown if good_c(m)},
+        ax=axs[0],
+        ylabel="r with own gaze (per subject)",
+        title="Correlation with own gaze",
+        colors=colors,
+        ref=float(np.median(list(null_r.values()))) if null_r else None,
+        ref_label="null median",
+        show_n=True,
+    )
+    null_e = good_c("median", "euc_own")
+    plot_score_strips(
+        {lab[m]: np.array(list(good_c(m, "euc_own").values())) for m in shown if good_c(m)},
+        ax=axs[1],
+        ylabel="median error (dva, centred), lower is better",
+        title="Euclidean error",
+        colors=colors,
+        ref=float(np.median(list(null_e.values()))) if null_e else None,
+        ref_label="null median",
+        show_n=True,
+    )
+    plot_score_strips(
+        {lab[m]: np.array(list(good_c(m, "resid").values())) for m in [*shown[1:]] if good_c(m)},
+        ax=axs[2],
+        ylabel="r(prediction − median, own − median)",
+        title="Individual decoding beyond the median",
+        colors=colors,
+        show_n=True,
+    )
+    parts += [
+        fig_html(fig, "Per-subject scores of each model, box and strip plots"),
+        cap(
+            "One dot per subject (GOOD pool, content TRs); box: quartiles, thick line: median "
+            "(written above). The aqua line is the null's median. Calibration rescales the "
+            "prediction's amplitude, so it leaves r unchanged but not the error or the residual "
+            "decoding."
+        ),
     ]
     amp = s1.select(
         "model", "encoding", "n_subjects", "amp_x", "amp_y", "euc_own_dva", "euc_rescaled_dva"
@@ -586,97 +721,103 @@ def main(argv: list[str] | None = None) -> int:
         "amplitude rather than shape. Correlations are unaffected by amplitude.</p>",
         table_html(amp),
     ]
-    fig, axs = plt.subplots(1, 2, figsize=(11, 4), constrained_layout=True)
+    n_amp = len([m for m in shown if m != "median" and good_c(m)])
+    fig, axs = plt.subplots(
+        *((1, 2) if n_amp <= 4 else (2, 1)),
+        figsize=(11, 4.4) if n_amp <= 4 else (11, 9.6),
+        constrained_layout=True,
+    )
     for ax, col in zip(axs, ("amp_x", "amp_y"), strict=True):
         plot_score_strips(
             {
-                LABEL.get(m, m): np.array(list(good_c(m, col).values()))
+                lab[m]: np.array(list(good_c(m, col).values()))
                 for m in shown
                 if m != "median" and good_c(m)
             },
             ax=ax,
-            ylabel="SD(pred) / SD(median)",
-            title=f"amplitude, {'horizontal' if col == 'amp_x' else 'vertical'} (per subject)",
+            ylabel="SD(prediction) / SD(median)",
+            title=f"Amplitude, {'horizontal' if col == 'amp_x' else 'vertical'}",
+            colors=colors,
+            ref=1.0,
+            ref_label="= the median's amplitude",
+            show_n=True,
         )
-        ax.axhline(1, color="0.5", lw=0.8, ls="--")
-    parts.append(fig_html(fig))
+    parts += [
+        fig_html(fig, "Prediction amplitude relative to the median, per subject"),
+        cap(
+            "One dot per subject. Below the aqua line the prediction is compressed towards the centre."
+        ),
+    ]
 
-    fig, axs = plt.subplots(1, 3, figsize=(15, 4.4), constrained_layout=True)
-    plot_score_strips(
-        {LABEL.get(m, m): np.array(list(good_c(m).values())) for m in shown if good_c(m)},
-        ax=axs[0],
-        title="r vs own gaze (per subject)",
-    )
-    plot_score_strips(
-        {
-            LABEL.get(m, m): np.array(list(good_c(m, "euc_own").values()))
-            for m in shown
-            if good_c(m)
-        },
-        ax=axs[1],
-        ylabel="median error (dva, centred)",
-        title="Euclidean error",
-    )
-    plot_score_strips(
-        {
-            LABEL.get(m, m): np.array(list(good_c(m, "resid").values()))
-            for m in [*models, "production"]
-            if good_c(m)
-        },
-        ax=axs[2],
-        ylabel="r(pred − median, own − median)",
-        title="Individual decoding beyond the median",
-    )
-    parts.append(fig_html(fig))
-
-    fig, axs = plt.subplots(1, 3, figsize=(14, 4.6), constrained_layout=True)
-    if TRAINED in models:
-        plot_paired_scores(
-            good_c(TRAINED),
-            good_c("median"),
-            ax=axs[0],
-            label_new="A fine-tuned",
-            label_old="median (null)",
-            title="vs stimulus-only null",
-        )
-        if "pretrained" in models:
+    fig, axs = plt.subplots(1, 3, figsize=(14, 4.9), constrained_layout=True)
+    for ax, ref, ttl in zip(
+        axs,
+        ("median", pretrained, "production"),
+        ("vs the median null", "vs pretrained", "vs production, fair subjects"),
+        strict=True,
+    ):
+        if TRAINED in models and good_c(ref):
             plot_paired_scores(
                 good_c(TRAINED),
-                good_c("pretrained"),
-                ax=axs[1],
-                label_new="A fine-tuned",
-                label_old="pretrained",
-                title="vs pretrained",
+                good_c(ref),
+                ax=ax,
+                label_new=A,
+                label_old=lab.get(ref, LABEL.get(ref, ref)),
+                title=ttl,
             )
-        plot_paired_scores(
-            good_c(TRAINED),
-            good_c("production"),
-            ax=axs[2],
-            label_new="A fine-tuned",
-            label_old="production",
-            title="vs production, fair subjects",
-        )
-    parts += ["<h2>Paired, per subject</h2>", fig_html(fig)]
+        else:
+            ax.set_axis_off()
+    parts += [
+        "<h2>Paired, per subject</h2>",
+        fig_html(fig, f"{A} against each reference, one dot per subject"),
+        cap(
+            f"One dot per subject; above the grey line {html.escape(A)} scores higher. "
+            "Fair subjects: those production never trained on."
+        ),
+    ]
     pr1 = pr.filter((pl.col("pool") == "good") & (pl.col("scope") == "content"))
     parts.append(table_html(pr1.drop("pool", "scope")))
 
     # by movie
     bym = (
         runs.filter(pl.col("pool_good") & (pl.col("scope") == "content"))
-        .group_by("model", "movie")
+        .group_by("model", "movie", "encoding")
         .agg(pl.col("r_own").median(), pl.len().alias("n_runs"))
-        .sort("movie", "model")
     )
-    fig, ax = plt.subplots(figsize=(9, 3.6), constrained_layout=True)
-    w = 0.8 / len(shown)
-    for i, m in enumerate(shown):
-        d = bym.filter(pl.col("model") == m)
-        xs = [list(NTR).index(mv) + i * w for mv in d["movie"]]
-        ax.bar(xs, d["r_own"], width=w, label=LABEL.get(m, m), color=f"C{i}")
-    ax.set_xticks(np.arange(4) + 0.4 - w / 2, list(NTR))
-    ax.set_ylabel("median r vs own gaze (runs)")
-    ax.legend(frameon=False, fontsize=8)
-    parts += ["<h2>By movie (AP: MOVIE1/4, PA: MOVIE2/3)</h2>", fig_html(fig)]
+    order = [("MOVIE1", "AP"), ("MOVIE4", "AP"), ("MOVIE2", "PA"), ("MOVIE3", "PA")]
+    rows: dict[str, dict[str, float]] = {}
+    for mv, enc in order:
+        d = bym.filter(pl.col("movie") == mv)
+        n = d.filter(pl.col("model") == TRAINED)["n_runs"]
+        key = f"{mv} · {enc}" + (f"  (n = {n[0]} runs)" if n.len() else "")
+        rows[key] = {lab.get(m, m): v for m, v in zip(d["model"], d["r_own"], strict=True)}
+    styles: dict[str, dict[str, object]] = {
+        lab["median"]: {"marker": "|", "s": 260, "color": NULL_C, "linewidths": 2.5},
+        A: {"marker": "o", "s": 70, "color": INK, "edgecolors": "white", "linewidths": 1.2},
+        "production": {
+            "marker": "o",
+            "s": 70,
+            "facecolors": "none",
+            "edgecolors": MUTED,
+            "linewidths": 1.8,
+        },
+    }
+    fig, ax = plt.subplots(figsize=(8, 3.2), constrained_layout=True)
+    plot_dot_rows(rows, styles=styles, ax=ax, xlabel="median r with own gaze (runs)", label=A)
+    pre = bym.filter(pl.col("model") == pretrained)["r_own"]
+    parts += [
+        "<h2>By movie</h2>",
+        fig_html(fig, "Median r per movie for the null, the model and production"),
+        cap(
+            "Median over the GOOD test runs of each movie; MOVIE1 and 4 are AP runs, MOVIE2 and 3 PA. "
+            + (
+                f"Pretrained (r {pre.min():.2f}–{pre.max():.2f}) is off this scale; "
+                if pre.len()
+                else ""
+            )
+            + "calibration leaves r unchanged."
+        ),
+    ]
 
     # offline validation
     parts += [
@@ -691,40 +832,49 @@ def main(argv: list[str] | None = None) -> int:
         sel = runs.filter(
             pl.col("pool_good") & (pl.col("scope") == "content") & (pl.col("model") == TRAINED)
         )
-        fig, ax = plt.subplots(figsize=(4.5, 4.5), constrained_layout=True)
-        ax.scatter(sel["r_off_own"], sel["r_off_pred"], s=10)
-        ax.plot([0, 1], [0, 1], color="0.6", lw=0.6)
-        ax.set_xlabel("own gaze: r with offline median")
-        ax.set_ylabel("A fine-tuned: r with offline median")
-        ax.set_aspect("equal")
         flag = float(np.nanmedian((sel["r_off_pred"] - sel["r_off_own"]).to_numpy()))
-        ax.set_title(f"per run (median Δ = {flag:+.3f})")
-        parts.append(fig_html(fig))
+        fig, ax = plt.subplots(figsize=(5, 5), constrained_layout=True)
+        plot_identity_scatter(
+            {
+                enc: (
+                    sel.filter(pl.col("encoding") == enc)["r_off_own"].to_numpy(),
+                    sel.filter(pl.col("encoding") == enc)["r_off_pred"].to_numpy(),
+                )
+                for enc in ("AP", "PA")
+            },
+            colors=ENC,
+            ax=ax,
+            xlabel="own gaze: r with the offline median",
+            ylabel=f"{A}: r with the offline median",
+            title="Per run",
+            note=f"median difference {flag:+.3f}\n(flag below −0.05)",
+        )
+        parts.append(fig_html(fig, "Per run: decoded vs own gaze, r with the offline median"))
         parts.append(
             f"<p>Flag rule (§5.1): median Δ(pred − own) < −0.05 → <b>{'FLAG' if flag < -0.05 else 'no flag'}</b> ({flag:+.3f}).</p>"
         )
 
     # ceiling
     if ceil.height and TRAINED in models:
-        fig, ax = plt.subplots(figsize=(7, 3.4), constrained_layout=True)
-        bins = np.linspace(-0.2, 1, 25)
-        ax.hist(
-            ceil["r_retest"].drop_nans(),
-            bins=bins,
-            alpha=0.6,
-            label="own gaze, run vs run (validation clip)",
+        fig, ax = plt.subplots(figsize=(7.5, 3.4), constrained_layout=True)
+        plot_step_hists(
+            {
+                "own gaze, run vs run (validation clip)": ceil["r_retest"].drop_nans().to_numpy(),
+                f"{A} vs own gaze": np.array(list(good_c(TRAINED).values())),
+            },
+            colors={"own gaze, run vs run (validation clip)": MUTED, f"{A} vs own gaze": INK},
+            bins=np.linspace(-0.2, 1, 25),
+            ax=ax,
+            xlabel="r",
+            ylabel="subjects",
         )
-        ax.hist(
-            list(good_c(TRAINED).values()), bins=bins, alpha=0.6, label="A fine-tuned vs own gaze"
-        )
-        ax.set_xlabel("r")
-        ax.legend(frameon=False, fontsize=8)
         parts += [
             "<h2>Test–retest ceiling</h2>",
             f"<p class='note'>The ~83 s validation clip closes all four movies. For the {ceil.height} GOOD subjects with ≥ 2 test runs, "
             f"own gaze on it correlates run to run at median r = {float(ceil['r_retest'].median()):.2f}: "
             "how reproducible a person's own path is.</p>",
-            fig_html(fig),
+            fig_html(fig, "Distribution of run-to-run r of own gaze and of the model's r"),
+            cap("Triangles mark each distribution's median."),
         ]
 
     # examples
@@ -732,7 +882,7 @@ def main(argv: list[str] | None = None) -> int:
         sc = sorted(((v, k) for k, v in good_c(TRAINED).items() if np.isfinite(v)))
         picks = [sc[0], sc[len(sc) // 2], sc[-1]] if len(sc) >= 3 else sc
         parts.append("<h2>Examples: worst, median and best subject</h2>")
-        for v, s in picks:
+        for (v, s), which in zip(picks, ("Worst", "Median", "Best"), strict=False):
             r = runs.filter(
                 (pl.col("subject") == s)
                 & (pl.col("model") == TRAINED)
@@ -745,15 +895,22 @@ def main(argv: list[str] | None = None) -> int:
                 ROOT / TRAINED / "seed0" / f"fold{k}" / "pred" / f"pred_{s}_{mv}.npy", NTR[mv]
             )
             med = np.load(CV / "medians" / "A" / "seed0" / f"fold{k}" / f"{mv}.npy")
-            fig, axs = plt.subplots(2, 1, figsize=(11, 3.8), sharex=True, constrained_layout=True)
+            fig, axs = plt.subplots(2, 1, figsize=(11, 4.2), sharex=True, constrained_layout=True)
             plot_decoded_path(
                 own_path(s, mv),
                 pred,
                 med,
                 axes=(axs[0], axs[1]),
-                title=f"{s} {mv} (subject r = {v:.2f}; this run r = {r['r_own']:.2f})",
+                title=f"{which} subject: {s}, {mv} ({r['encoding']}); subject r = {v:.2f}, "
+                f"this run r = {r['r_own']:.2f}",
             )
-            parts.append(fig_html(fig))
+            parts.append(fig_html(fig, f"{which} subject's gaze path, decoded and own"))
+        parts.append(
+            cap(
+                "Each series centred on its own median, as scored. Grey: the subject's own gaze; "
+                "aqua: the fold's training median (the null); black: the decoded path."
+            )
+        )
 
     # quality pool + all-TR scope + fits
     parts += [
@@ -777,13 +934,11 @@ def main(argv: list[str] | None = None) -> int:
             .sort("fold")
         ),
         table_html(fits) if fits.height else "",
-        "<p class='note'>Files: data/generated/gm_cv/scores/*.tsv. Code: scripts/score_gm_cv.py, scripts/stageB_gm_train.py, "
-        "scripts/build_gm_cv.py, src/hcpet/gmeval.py.</p></body></html>",
+        f"<p class='note'>Files: {html.escape(str(CV))}/scores/*.tsv. Code: scripts/score_gm_cv.py, "
+        "scripts/stageB_gm_train.py, scripts/build_gm_cv.py, src/hcpet/gmeval.py, src/hcpet/viz.py.</p>"
+        "</body></html>",
     ]
-    args.html.parent.mkdir(parents=True, exist_ok=True)
-    args.html.write_text("\n".join(parts))
-    print(f"wrote {args.html}")
-    return 0
+    return "\n".join(parts)
 
 
 if __name__ == "__main__":

@@ -7,8 +7,9 @@ curve shows the loss at that point in training and not an average since the epoc
 The loss is deepMReye's training loss on the runs each fit trains on (augmented, group-median
 labels); arms trained on different runs (PA-only) are not comparable in level.
 
-Writes results/dashboard/dash_gm_loss.html (inline SVG, light/dark aware) and
-data/generated/gm_cv/scores/loss_curves.tsv. ``sections()`` returns the SVG panels for the
+Writes results/dashboard/dash_gm_loss.html (inline SVG drawn by hcpet.viz.svg_line_panel,
+light/dark aware, with a hover readout and a values table per panel) and
+data/generated/gm_cv/scores/loss_curves.tsv. ``sections()`` returns the figure HTML for the
 report page.
 
     uv run python scripts/plot_gm_loss.py
@@ -25,10 +26,11 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
+from hcpet.viz import SVG_CSS, SVG_HOVER_JS, html_legend, svg_line_panel
+
 ROOT = Path("data/generated/stageB_gm")
 SCORES = Path("data/generated/gm_cv/scores")
 WINDOW = 500
-CAR, PRU, GREY = "var(--car)", "var(--pru)", "var(--prod)"
 NAMES = {
     "A_all_R_lr6e-5": "a3 R, lr 6e-5 (2a winner)",
     "A_all_R": "a2 R, lr 2e-5",
@@ -107,197 +109,385 @@ def load_fit(model: str, seed: int, fold: int) -> dict | None:
     }
 
 
-# ------------------------------------------------------------------ SVG
-def _ticks(lo: float, hi: float, n: int = 5) -> list[float]:
-    span = hi - lo
-    step = 10 ** np.floor(np.log10(span / n))
-    for m in (1, 2, 2.5, 5, 10):
-        if span / (step * m) <= n:
-            step *= m
-            break
-    return [float(t) for t in np.arange(np.ceil(lo / step) * step, hi + 1e-9, step)]
+# ------------------------------------------------------------------ page building
+INK, MUTED = "var(--viz-ink)", "var(--viz-muted)"
+AP, PA, NULL = "var(--viz-ap)", "var(--viz-pa)", "var(--viz-null)"
+REF = {"width": 1.5, "dash": True, "opacity": 0.85}  # a reference model's lines
 
 
-def panel(
-    series: list[dict],
-    *,
-    title: str,
-    ylabel: str,
-    x_max: float,
-    y_range: tuple[float, float] | None = None,
-    hlines: list[tuple[float, str]] | None = None,
-    w: int = 440,
-    h: int = 250,
-) -> str:
-    """A line panel. Each series: x, y, color, width, opacity, label, dash, end_label."""
-    x0, x1, y0, y1 = 52, w - 92, 30, h - 36
-    ys = np.concatenate([np.asarray(s["y"], float) for s in series if len(s["y"])])
-    ys = ys[np.isfinite(ys)]
-    lo, hi = y_range or (float(ys.min()), float(ys.max()))
-    if hlines:
-        lo, hi = min(lo, *(v for v, _ in hlines)), max(hi, *(v for v, _ in hlines))
-    pad = (hi - lo) * 0.06 or 0.01
-    lo, hi = lo - pad, hi + pad
+def _xy(df: pl.DataFrame, col: str) -> tuple[list[float], list[float]]:
+    return df["step"].to_list(), df[col].to_list()
 
-    def X(v: float) -> float:
-        return x0 + v / x_max * (x1 - x0)
 
-    def Y(v: float) -> float:
-        return y1 - (v - lo) / (hi - lo) * (y1 - y0)
+def _range(arrays: list, pad: float = 0.05) -> tuple[float, float]:
+    v = np.concatenate([np.asarray(a, dtype=np.float64) for a in arrays])
+    v = v[np.isfinite(v)]
+    p = float(np.ptp(v)) * pad or 0.01
+    return float(v.min()) - p, float(v.max()) + p
 
-    out = [
-        f'<svg viewBox="0 0 {w} {h}" style="display:block;width:100%;height:auto" '
-        'xmlns="http://www.w3.org/2000/svg" font-family="Literata,Georgia,serif" font-size="11">',
-        f'<text x="{x0}" y="16" font-size="13" font-weight="600" fill="var(--ink)">{html.escape(title)}</text>',
-    ]
-    for t in _ticks(lo, hi, 4):
-        out.append(
-            f'<line x1="{x0}" x2="{x1}" y1="{Y(t):.1f}" y2="{Y(t):.1f}" stroke="var(--rule)"/>'
-        )
-        out.append(
-            f'<text x="{x0 - 6}" y="{Y(t) + 4:.1f}" text-anchor="end" fill="var(--mute)">{t:g}</text>'
-        )
-    out.extend(
-        f'<text x="{X(t):.1f}" y="{y1 + 16}" text-anchor="middle" fill="var(--mute)">{t / 1000:g}k</text>'
-        for t in _ticks(0, x_max, 4)
+
+def _x_max(frames: list[pl.DataFrame]) -> int:
+    return int(np.ceil(max(int(d["step"].max()) for d in frames) / 2000) * 2000)
+
+
+def _median_curve(frames: list[pl.DataFrame], col: str) -> pl.DataFrame:
+    """The median over fits at each step that every fit has."""
+    d = pl.concat([f.select("step", col) for f in frames])
+    return (
+        d.group_by("step")
+        .agg(pl.col(col).median(), pl.len().alias("n"))
+        .filter(pl.col("n") == len(frames))
+        .sort("step")
     )
-    out.append(
-        f'<text x="{(x0 + x1) / 2:.1f}" y="{h - 4}" text-anchor="middle" fill="var(--mute)">training step</text>'
+
+
+def values_table(cols: dict[str, tuple[list, list]], every: int = 2000) -> str:
+    """A collapsed table of each plotted series at every ``every`` steps (the table view)."""
+    steps = sorted({int(x) for xs, _ in cols.values() for x in xs if int(x) % every == 0})
+    lookup = {k: dict(zip((int(x) for x in xs), ys, strict=True)) for k, (xs, ys) in cols.items()}
+    head = "<tr><th>step</th>" + "".join(f"<th>{html.escape(k)}</th>" for k in cols) + "</tr>"
+    body = "".join(
+        f"<tr><td>{st:,}</td>"
+        + "".join(
+            f"<td>{v:.3f}</td>" if v is not None and np.isfinite(v) else "<td></td>"
+            for v in (lookup[k].get(st) for k in cols)
+        )
+        + "</tr>"
+        for st in steps
     )
-    out.append(
-        f'<text transform="translate(12 {(y0 + y1) / 2:.1f}) rotate(-90)" text-anchor="middle" fill="var(--mute)">{html.escape(ylabel)}</text>'
+    return (
+        f"<details><summary>Values (every {every // 1000}k steps)</summary>"
+        f"<table>{head}{body}</table></details>"
     )
-    out.append(f'<line x1="{x0}" x2="{x1}" y1="{y1}" y2="{y1}" stroke="var(--mute)"/>')
-    for v, lab in hlines or []:
-        out.append(
-            f'<line x1="{x0}" x2="{x1}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" stroke="var(--ink)" stroke-dasharray="4 3"/>'
-            f'<text x="{x0 + 4}" y="{Y(v) - 4:.1f}" fill="var(--mute)">{html.escape(lab)}</text>'
-        )
-    ends: list[tuple[float, str, str]] = []
-    for s in series:
-        pts = [(X(a), Y(b)) for a, b in zip(s["x"], s["y"], strict=True) if np.isfinite(b)]
-        if len(pts) < 2:
-            continue
-        d = " ".join(f"{a:.1f},{b:.1f}" for a, b in pts)
-        dash = ' stroke-dasharray="5 3"' if s.get("dash") else ""
-        out.append(
-            f'<polyline points="{d}" fill="none" stroke="{s["color"]}" stroke-width="{s.get("width", 2)}" '
-            f'stroke-opacity="{s.get("opacity", 1)}" stroke-linejoin="round" stroke-linecap="round"{dash}>'
-            f"<title>{html.escape(s['label'])}</title></polyline>"
-        )
-        if s.get("end_label"):
-            ends.append((pts[-1][1], s["end_label"], s["color"]))
-    ends.sort()
-    last = -1e9
-    for yy, lab, col in ends:  # direct labels, nudged apart
-        yy = max(yy, last + 12)
-        last = yy
-        out.append(f'<circle cx="{x1 + 5}" cy="{yy - 3:.1f}" r="3" fill="{col}"/>')
-        out.append(
-            f'<text x="{x1 + 11}" y="{yy + 1:.1f}" fill="var(--ink)">{html.escape(lab)}</text>'
-        )
-    out.append("</svg>")
-    return "".join(out)
+
+
+def figure(title: str, sub: str, svg: str, table: str = "") -> str:
+    return (
+        f'<figure class="vz-fig"><h4>{html.escape(title)}</h4>'
+        + (f'<p class="vz-sub">{html.escape(sub)}</p>' if sub else "")
+        + f'<div class="vz-scroll">{svg}</div>'
+        + table
+        + "</figure>"
+    )
+
+
+def legends(*groups: tuple[str, list[dict]]) -> str:
+    return (
+        '<div class="vz-legends">'
+        + "".join(f"<div><b>{html.escape(t)}</b>{html_legend(items)}</div>" for t, items in groups)
+        + "</div>"
+    )
 
 
 def arm_block(
     by: dict, ref_model: str, ref_short: str, names: dict[str, str], head: str, text: str
-) -> tuple[str, str, list[str]] | None:
-    """One row per arm of ``names`` (fold 0, seed 0): training loss and inner-validation r,
-    each against ``ref_model``. The dashed line is the encoding the arm trains on (PA if all)."""
+) -> tuple[str, str, str] | None:
+    """One row per arm of ``names`` (fold 0, seed 0): its training loss and its inner-
+    validation r on AP and PA runs, each against ``ref_model`` (dashed in the r panels)."""
     ref = by.get((ref_model, 0, 0))
     arms = [m for m in names if (m, 0, 0) in by and m != ref_model]
     if ref is None or not arms:
         return None
-    x_max = max(int(by[(m, 0, 0)]["loss"]["step"].max()) for m in (ref_model, *arms))
-    x_max = int(np.ceil(x_max / 2000) * 2000)
+    fits = [ref, *(by[(m, 0, 0)] for m in arms)]
+    x_max = _x_max([f["loss"] for f in fits])
+    loss_rng = _range([f["loss"]["loss"] for f in fits])
+    vals = [f["val"] for f in fits if f["val"] is not None]
     null = float(ref["val"]["r_null"][0]) if ref["val"] is not None else None
-    loss_panels: list[str] = []
-    val_panels: list[str] = []
+    val_rng = _range([v[f"r_own_{e}"] for v in vals for e in ("AP", "PA")] + [[null or np.nan]])
+    rows = []
     for m in arms:
-        f = by[(m, 0, 0)]
-        enc = f" (loss on {f['train_encoding']} runs)" if f["train_encoding"] else ""
-        lines = [
-            {
-                "x": ref["loss"]["step"],
-                "y": ref["loss"]["loss"],
-                "color": GREY,
-                "width": 1.5,
-                "label": names[ref_model],
-                "end_label": ref_short,
-            },
-            {
-                "x": f["loss"]["step"],
-                "y": f["loss"]["loss"],
-                "color": CAR,
-                "width": 2,
-                "label": names[m] + enc,
-                "end_label": names[m].split()[0],
-            },
-        ]
-        loss_panels.append(panel(lines, title=names[m] + enc, ylabel="training loss", x_max=x_max))
-        if f["val"] is not None:
-            dash = f["train_encoding"] or "PA"
-            vs = [
+        f, short = by[(m, 0, 0)], names[m].split()[0]
+        enc = f["train_encoding"]
+        sub = f"Loss on the {enc} runs it trains on" if enc else "Trains on all runs"
+        if m in FINETUNES:
+            sub += f"; starts from {ref_short}'s best checkpoint (step {f['offset'] // 1000}k)"
+        loss_svg = svg_line_panel(
+            [
                 {
-                    "x": ref["val"]["step"],
-                    "y": ref["val"]["r_own"],
-                    "color": GREY,
+                    **dict(zip(("x", "y"), _xy(ref["loss"], "loss"), strict=True)),
+                    "color": MUTED,
                     "width": 1.5,
-                    "label": f"{ref_short}, all inner-val runs",
-                    "end_label": ref_short,
+                    "label": f"{ref_short} (reference)",
+                    "end": ref_short,
                 },
                 {
-                    "x": f["val"]["step"],
-                    "y": f["val"]["r_own"],
-                    "color": CAR,
+                    **dict(zip(("x", "y"), _xy(f["loss"], "loss"), strict=True)),
+                    "color": INK,
                     "width": 2,
-                    "label": names[m] + ", all runs",
-                    "end_label": "all",
+                    "label": short,
+                    "end": short,
                 },
+            ],
+            x_max=x_max,
+            y_range=loss_rng,
+            ylabel="training loss",
+            aria=f"Training loss of {names[m]} against {ref_short}",
+        )
+        panels = [
+            figure(
+                f"{names[m]}: training loss",
+                sub,
+                loss_svg,
+                values_table({short: _xy(f["loss"], "loss"), ref_short: _xy(ref["loss"], "loss")}),
+            )
+        ]
+        if f["val"] is not None and ref["val"] is not None:
+            last = f["val"].row(-1, named=True)
+            series = [
                 {
-                    "x": f["val"]["step"],
-                    "y": f["val"][f"r_own_{dash}"],
-                    "color": CAR,
-                    "width": 1.5,
-                    "dash": True,
-                    "label": names[m] + f", {dash} runs",
-                    "end_label": dash,
-                },
+                    **dict(zip(("x", "y"), _xy(ref["val"], f"r_own_{e}"), strict=True)),
+                    **REF,
+                    "color": col,
+                    "label": f"{ref_short}, {e}",
+                }
+                for e, col in (("AP", AP), ("PA", PA))
+            ] + [
+                {
+                    **dict(zip(("x", "y"), _xy(f["val"], f"r_own_{e}"), strict=True)),
+                    "color": col,
+                    "width": 2,
+                    "label": f"{short}, {e}",
+                    "end": f"{e} {last[f'r_own_{e}']:.2f}",
+                }
+                for e, col in (("AP", AP), ("PA", PA))
             ]
-            val_panels.append(
-                panel(
-                    vs,
-                    title=names[m],
-                    ylabel="inner-val r vs own gaze",
-                    x_max=x_max,
-                    y_range=(0.1, 0.8),
-                    hlines=[(null, "null")] if null else None,
+            val_svg = svg_line_panel(
+                series,
+                x_max=x_max,
+                y_range=val_rng,
+                ylabel="inner-validation r",
+                hlines=[(null, f"median null {null:.2f}", NULL)] if null else None,
+                aria=f"Inner-validation r of {names[m]} on AP and PA runs, against {ref_short}",
+            )
+            panels.append(
+                figure(
+                    f"{names[m]}: inner-validation r",
+                    "r with own gaze, AP and PA runs separately",
+                    val_svg,
+                    values_table(
+                        {f"{short} {e}": _xy(f["val"], f"r_own_{e}") for e in ("AP", "PA")}
+                        | {f"{ref_short} {e}": _xy(ref["val"], f"r_own_{e}") for e in ("AP", "PA")}
+                    ),
                 )
             )
+        rows.append(f'<div class="vz-row">{"".join(panels)}</div>')
+    keys = legends(
+        (
+            "Loss panels",
+            [
+                {"label": "the arm named above the panel", "color": INK},
+                {"label": f"{names[ref_model]} (reference)", "color": MUTED, "width": 1.5},
+            ],
+        ),
+        (
+            "Validation panels",
+            [
+                {"label": "the arm, AP runs", "color": AP},
+                {"label": "the arm, PA runs", "color": PA},
+                {"label": f"{ref_short}, AP runs", "color": AP, **REF},
+                {"label": f"{ref_short}, PA runs", "color": PA, **REF},
+                {"label": "median null (all runs)", "color": NULL, "width": 1.2},
+            ],
+        ),
+    )
+    return head, text, keys + "".join(rows)
+
+
+def spread_block(
+    groups: list[tuple[str, list[dict], str]], head: str, text: str, by_encoding: bool
+) -> tuple[str, str, str]:
+    """Training loss and inner-validation r of several fits per group: the median over a
+    group's fits thick, and (for one group) each fit thin. ``groups``: (name, fits, colour);
+    the first group is the one under evaluation. With ``by_encoding`` the r panel shows each
+    group's median on AP and PA runs (solid: first group, dashed: the others) instead of all
+    runs."""
+    thin = len(groups) == 1  # with several groups the thin lines of each blur together
+    all_fits = [f for _, fs, _ in groups for f in fs]
+    x_max = _x_max([f["loss"] for f in all_fits])
+    loss_series, val_series, loss_tab, val_tab = [], [], {}, {}
+    for gi, (name, fs, col) in enumerate(groups):
+        loss_series += [
+            {
+                **dict(zip(("x", "y"), _xy(f["loss"], "loss"), strict=True)),
+                "color": col,
+                "width": 1,
+                "opacity": 0.3,
+            }
+            for f in (fs if thin else [])
+        ]
+        med = _median_curve([f["loss"] for f in fs], "loss")
+        loss_series.append(
+            {
+                **dict(zip(("x", "y"), _xy(med, "loss"), strict=True)),
+                "color": col,
+                "width": 2.4,
+                "label": f"{name}, median of {len(fs)}",
+                "end": name.split(",")[0].split()[0],
+            }
+        )
+        loss_tab[f"{name}, median"] = _xy(med, "loss")
+        vals = [f["val"] for f in fs if f["val"] is not None]
+        if not vals:
+            continue
+        if by_encoding:
+            for e, ec in (("AP", AP), ("PA", PA)):
+                m = _median_curve(vals, f"r_own_{e}")
+                val_series.append(
+                    {
+                        **dict(zip(("x", "y"), _xy(m, f"r_own_{e}"), strict=True)),
+                        "color": ec,
+                        **(
+                            {"width": 2, "end": f"{e} {m[f'r_own_{e}'][-1]:.2f}"}
+                            if gi == 0
+                            else REF
+                        ),
+                        "label": f"{name}, {e}, median",
+                    }
+                )
+                val_tab[f"{name} {e}"] = _xy(m, f"r_own_{e}")
+        else:
+            val_series += [
+                {
+                    **dict(zip(("x", "y"), _xy(v, "r_own"), strict=True)),
+                    "color": col,
+                    "width": 1,
+                    "opacity": 0.3,
+                }
+                for v in vals
+            ]
+            m = _median_curve(vals, "r_own")
+            val_series.append(
+                {
+                    **dict(zip(("x", "y"), _xy(m, "r_own"), strict=True)),
+                    "color": col,
+                    "width": 2.4,
+                    "label": f"{name}, median of {len(vals)}",
+                    "end": f"{m['r_own'][-1]:.2f}",
+                }
+            )
+            val_tab[f"{name}, median"] = _xy(m, "r_own")
+    loss_svg = svg_line_panel(
+        loss_series,
+        x_max=x_max,
+        y_range=_range([s["y"] for s in loss_series]),
+        ylabel="training loss",
+        aria="Training loss of each fit, with the median over fits",
+    )
+    panels = [figure("Training loss", "per 500 steps", loss_svg, values_table(loss_tab))]
+    if val_series:
+        val_svg = svg_line_panel(
+            val_series,
+            x_max=x_max,
+            y_range=_range([s["y"] for s in val_series]),
+            ylabel="inner-validation r",
+            aria="Inner-validation r of each fit, with the median over fits",
+        )
+        sub = (
+            "r with own gaze, AP and PA runs, median over fits"
+            if by_encoding
+            else ("r with own gaze, all runs; each fit has its own inner split")
+        )
+        panels.append(figure("Inner-validation r", sub, val_svg, values_table(val_tab)))
+    loss_keys = []
+    for name, fs, col in groups:
+        loss_keys += [
+            {"label": f"{name}: median of {len(fs)} fits", "color": col, "width": 2.4},
+        ]
+        if thin:
+            loss_keys.append({"label": "each fit", "color": col, "width": 1, "opacity": 0.4})
+    if by_encoding:
+        g0 = groups[0][0]
+        val_keys = [
+            {"label": f"{g0}, AP runs", "color": AP},
+            {"label": f"{g0}, PA runs", "color": PA},
+        ] + [
+            item
+            for name, _, _ in groups[1:]
+            for item in (
+                {"label": f"{name}, AP runs", "color": AP, **REF},
+                {"label": f"{name}, PA runs", "color": PA, **REF},
+            )
+        ]
+        keys = legends(("Loss panel", loss_keys), ("Validation panel", val_keys))
+    else:
+        keys = legends(("Both panels", loss_keys))
+    return head, text, keys + f'<div class="vz-row">{"".join(panels)}</div>'
+
+
+def lomo_block(lomo: list[dict], ref: dict) -> tuple[str, str, str]:
+    """Small multiples: each leave-one-movie-out fit's training loss against the in-movie fit."""
+    enc = {"MOVIE1": "AP", "MOVIE2": "PA", "MOVIE3": "PA", "MOVIE4": "AP"}
+    fits = sorted(lomo, key=lambda f: f["model"])
+    x_max = _x_max([f["loss"] for f in [ref, *fits]])
+    rng = _range([f["loss"]["loss"] for f in [ref, *fits]])
+    panels = []
+    for f in fits:
+        mv = f["model"].rsplit("_", 1)[1]
+        svg = svg_line_panel(
+            [
+                {
+                    **dict(zip(("x", "y"), _xy(ref["loss"], "loss"), strict=True)),
+                    "color": MUTED,
+                    "width": 1.5,
+                    "label": "in-movie (a3)",
+                    "end": "a3",
+                },
+                {
+                    **dict(zip(("x", "y"), _xy(f["loss"], "loss"), strict=True)),
+                    "color": INK,
+                    "width": 2,
+                    "label": f"without {mv}",
+                    "end": "lomo",
+                },
+            ],
+            x_max=x_max,
+            y_range=rng,
+            ylabel="training loss",
+            aria=f"Training loss without {mv} against the in-movie fit",
+        )
+        panels.append(
+            figure(
+                f"Without {mv} ({enc[mv]})",
+                "trains on the other three movies",
+                svg,
+                values_table(
+                    {f"without {mv}": _xy(f["loss"], "loss"), "a3": _xy(ref["loss"], "loss")}
+                ),
+            )
+        )
+    keys = legends(
+        (
+            "All four panels",
+            [
+                {"label": "the fit that never saw the movie named above the panel", "color": INK},
+                {"label": "a3: the in-movie fit (all four movies)", "color": MUTED, "width": 1.5},
+            ],
+        )
+    )
     return (
-        head,
-        text,
-        [p for pair in zip(loss_panels, val_panels, strict=False) for p in pair]
-        + loss_panels[len(val_panels) :],
+        "Stage 2c: leave one movie out (fold 0)",
+        "Each panel is one fit trained on three movies (black) against the fit that saw all four "
+        "(grey), on a shared scale.",
+        keys + f'<div class="vz-row">{"".join(panels)}</div>',
     )
 
 
-def sections(fits: list[dict]) -> list[tuple[str, str, list[str]]]:
-    """(heading, explanation, [svg panels]) for the dashboard and the report."""
+def sections(fits: list[dict]) -> list[tuple[str, str, str]]:
+    """(heading, explanation, figure HTML) for the dashboard and the report. Pages that
+    show them include hcpet.viz.SVG_CSS and SVG_HOVER_JS."""
     by = {(f["model"], f["seed"], f["fold"]): f for f in fits}
-    out: list[tuple[str, str, list[str]]] = []
-    ref = by.get(("A_all_R_lr6e-5", 0, 0))
+    out: list[tuple[str, str, str]] = []
     block = arm_block(
         by,
         "A_all_R_lr6e-5",
         "a3",
         NAMES,
         "Fold 0, inner split: stage 2a and 2d arms against a3",
-        "Each row is one arm. Left: training loss per 500 steps (red) against a3, the 2a "
-        "winner (grey). d2 and d3 start from a3's best checkpoint at step 18k and are drawn "
-        "from there. Right: the inner-validation r of the same fit (solid: all runs, dashed: PA runs; dashed black: "
-        "the inner median null, all runs).",
+        "One row per arm. Left: its training loss per 500 steps (black) against a3, the 2a "
+        "winner (grey); arms trained on one encoding report the loss on those runs, so their "
+        "level is not comparable. d2 and d3 start from a3's best checkpoint at step 18k and are "
+        "drawn from there. Right: the same fit's inner-validation r on AP and PA runs (solid) "
+        "against a3's (dashed).",
     )
     if block is not None:
         out.append(block)
@@ -308,156 +498,46 @@ def sections(fits: list[dict]) -> list[tuple[str, str, list[str]]]:
         "2b",
         NAMES_MCSDC,
         "Fold 0, inner split, realigned + topup boxes: stage 2d arms against 2b's fold-0 model",
-        "The per-encoding check repeated on the new boxes, with an AP-only arm (d4). Left: "
-        "training loss per 500 steps (red) against 2b's fold-0 fit on the new boxes (grey). "
-        f"d2 and d3 start from its best checkpoint at step "
-        f"{(mc_ref['best_step'] if mc_ref else 0) // 1000}k and are drawn from there. Right: "
-        "the inner-validation r of the same fit (solid: all runs, dashed: the runs the arm "
-        "trains on, PA for d1-d3 and AP for d4; dashed black: the inner median null, all runs).",
+        "The per-encoding check repeated on the new boxes, with an AP-only arm (d4). Left: the "
+        "arm's training loss (black) against 2b's fold-0 fit on the new boxes (grey). d2 and d3 "
+        f"start from its best checkpoint at step {(mc_ref['best_step'] if mc_ref else 0) // 1000}k "
+        "and are drawn from there. Right: inner-validation r on AP and PA runs, the arm (solid) "
+        "against 2b (dashed).",
     )
     if block is not None:
         out.append(block)
     cv = [f for f in fits if f["model"] == "A_all_R_lr6e-5"]
     if cv:
-        lines, vs = [], []
-        last = {f["seed"]: f["fold"] for f in sorted(cv, key=lambda f: (f["seed"], f["fold"]))}
-        for f in sorted(cv, key=lambda f: (f["seed"], f["fold"])):
-            col = CAR if f["seed"] == 0 else PRU
-            lab = f"seed {f['seed']} fold {f['fold']}"
-            end = f"seed {f['seed']}" if last[f["seed"]] == f["fold"] else None
-            lines.append(
-                {
-                    "x": f["loss"]["step"],
-                    "y": f["loss"]["loss"],
-                    "color": col,
-                    "width": 1.2,
-                    "opacity": 0.75,
-                    "label": lab,
-                    "end_label": end,
-                }
-            )
-            if f["val"] is not None:
-                vs.append(
-                    {
-                        "x": f["val"]["step"],
-                        "y": f["val"]["r_own"],
-                        "color": col,
-                        "width": 1.2,
-                        "opacity": 0.75,
-                        "label": lab,
-                        "end_label": end,
-                    }
-                )
+        seeds = sorted({f["seed"] for f in cv})
         out.append(
-            (
-                "Stage 2b: R at lr 6e-5 on every fold (seed 0 red, seed 1 blue)",
-                "Ten fits, one per fold and seed, each with its own inner split. Left: training loss "
-                "per 500 steps. Right: inner-validation r vs own gaze; each fold keeps its best "
-                "checkpoint.",
-                [
-                    panel(
-                        lines, title="training loss, 10 fits", ylabel="training loss", x_max=20000
-                    ),
-                    panel(
-                        vs,
-                        title="inner-validation r, 10 fits",
-                        ylabel="inner-val r vs own gaze",
-                        x_max=20000,
-                        y_range=(0.1, 0.8),
-                    ),
-                ],
+            spread_block(
+                [(f"R, lr 6e-5, raw boxes ({len(seeds)} seeds)", cv, INK)],
+                "Stage 2b: R at lr 6e-5 on every fold",
+                f"{len(cv)} fits, one per fold and seed (seeds {', '.join(map(str, seeds))}), "
+                "each with its own inner split: each fit thin, the median over fits thick.",
+                by_encoding=False,
             )
         )
     mc = [f for f in fits if f["model"] == "A_all_R_lr6e-5_mcsdc"]
     if mc:
-        lines, vs = [], []
-        for model, col, w, tag in (
-            ("A_all_R_lr6e-5", GREY, 1.0, "raw-EPI boxes"),
-            ("A_all_R_lr6e-5_mcsdc", CAR, 1.4, "realigned + topup"),
-        ):
-            seeds = {f["seed"] for f in mc}
-            group = sorted(
-                (f for f in fits if f["model"] == model and f["seed"] in seeds),
-                key=lambda f: (f["seed"], f["fold"]),
-            )
-            for i, f in enumerate(group):
-                end = tag if i == len(group) - 1 else None
-                lab = f"{tag}, seed {f['seed']} fold {f['fold']}"
-                lines.append(
-                    {
-                        "x": f["loss"]["step"],
-                        "y": f["loss"]["loss"],
-                        "color": col,
-                        "width": w,
-                        "opacity": 0.8,
-                        "label": lab,
-                        "end_label": end,
-                    }
-                )
-                if f["val"] is not None:
-                    vs.append(
-                        {
-                            "x": f["val"]["step"],
-                            "y": f["val"]["r_own"],
-                            "color": col,
-                            "width": w,
-                            "opacity": 0.8,
-                            "label": lab,
-                            "end_label": end,
-                        }
-                    )
+        seeds = {f["seed"] for f in mc}
+        raw = [f for f in fits if f["model"] == "A_all_R_lr6e-5" and f["seed"] in seeds]
         out.append(
-            (
-                "Stage 2b on the realigned + topup-corrected boxes (red) vs the raw-EPI boxes (grey)",
+            spread_block(
+                [("realigned + topup", mc, INK), ("raw-EPI boxes", raw, MUTED)],
+                "Stage 2b on the realigned + topup-corrected boxes vs the raw-EPI boxes",
                 "The same recipe (R, lr 6e-5) and the same folds; only the boxes differ "
-                "(docs/preproc7t.md). The inner splits follow each box set's placement gate, so "
-                "the inner-validation subjects can differ slightly. Left: training loss per 500 "
-                "steps. Right: inner-validation r vs own gaze.",
-                [
-                    panel(lines, title="training loss", ylabel="training loss", x_max=20000),
-                    panel(
-                        vs,
-                        title="inner-validation r",
-                        ylabel="inner-val r vs own gaze",
-                        x_max=20000,
-                        y_range=(0.1, 0.8),
-                    ),
-                ],
+                "(docs/preproc7t.md). Left: the median over folds of the training loss, new "
+                "boxes black and raw boxes grey. Right: the median over folds of the inner-validation r on AP and "
+                "PA runs, new boxes solid and raw boxes dashed. The inner splits follow each box "
+                "set's placement gate, so their subjects can differ slightly.",
+                by_encoding=True,
             )
         )
     lomo = [f for f in fits if "_lomo_" in f["model"]]
+    ref = by.get(("A_all_R_lr6e-5", 0, 0))
     if lomo and ref is not None:
-        lines = [
-            {
-                "x": ref["loss"]["step"],
-                "y": ref["loss"]["loss"],
-                "color": GREY,
-                "width": 1.5,
-                "label": "in-movie (a3)",
-                "end_label": "in-movie",
-            }
-        ]
-        for f in sorted(lomo, key=lambda f: f["model"]):
-            mv = f["model"].rsplit("_", 1)[1]
-            lines.append(
-                {
-                    "x": f["loss"]["step"],
-                    "y": f["loss"]["loss"],
-                    "color": CAR,
-                    "width": 1.2,
-                    "opacity": 0.8,
-                    "label": f"without {mv}",
-                    "end_label": f"no M{mv[-1]}",
-                }
-            )
-        out.append(
-            (
-                "Stage 2c: leave one movie out (fold 0)",
-                "Training loss of the four fits that never saw one movie (red, labelled by the movie "
-                "left out) against the in-movie fit (grey).",
-                [panel(lines, title="training loss", ylabel="training loss", x_max=20000)],
-            )
-        )
+        out.append(lomo_block(lomo, ref))
     return out
 
 
@@ -501,23 +581,27 @@ def main(argv: list[str] | None = None) -> int:
         ]
     )
     css = (
-        ":root{color-scheme:light dark;--ink:light-dark(#10131a,#e6e8ee);--mute:light-dark(#5b6170,#9aa1b2);"
-        "--rule:light-dark(#dfe2e8,#2a2f3a);--car:light-dark(#c1121f,#ff5a63);--pru:light-dark(#0b4f8a,#6fb1ec);"
-        "--prod:light-dark(#8a909c,#8a909c);--bg:light-dark(#fff,#0f1217)}"
-        "body{font-family:Literata,Georgia,serif;max-width:1180px;margin:2em auto;padding:0 1em;color:var(--ink);background:var(--bg)}"
-        ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,560px));gap:14px 22px}"
-        "table{border-collapse:collapse;font-size:13px}td,th{border-bottom:1px solid var(--rule);padding:4px 8px;text-align:right}"
-        "td:first-child,th:first-child{text-align:left}p{max-width:72ch}"
+        ":root{color-scheme:light dark}"
+        "body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;max-width:1180px;"
+        "margin:2em auto;padding:0 1em;color:var(--viz-ink);background:var(--viz-surface)}"
+        "h2{margin:2.2em 0 .3em}p{max-width:80ch;line-height:1.5}"
+        "table.sum{border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}"
+        "table.sum td,table.sum th{border-bottom:1px solid var(--viz-grid);padding:4px 8px;"
+        "text-align:right}table.sum td:first-child,table.sum th:first-child{text-align:left}"
     )
     parts = [
-        f"<!doctype html><html><head><meta charset='utf-8'><title>Group-median training loss</title><style>{css}</style></head><body>",
-        "<h1>Training-loss curves of the group-median fits</h1>",
-        f"<p>{html.escape(__doc__.split(chr(10) + chr(10))[1])}</p>",
+        f"<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+        f"<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        f"<title>Group-median training loss</title><style>{SVG_CSS}{css}</style></head><body>",
+        "<h1>Training-loss and validation curves of the group-median fits</h1>",
+        f"<p>{html.escape((__doc__ or '').split(chr(10) + chr(10))[1])}</p>",
+        "<p>Colours keep one meaning on every panel: black, the fit under evaluation; grey, the "
+        "reference fit; blue and orange, AP and PA runs; aqua, the median-as-prediction null. "
+        "Dashed lines are the reference. Hover or focus a panel for the values at a step; each "
+        "panel's values are also in the table beneath it.</p>",
     ]
-    for head, text, svgs in sections(fits):
-        parts.append(
-            f"<h2>{html.escape(head)}</h2><p>{html.escape(text)}</p><div class='grid'>{''.join(svgs)}</div>"
-        )
+    for head, text, body in sections(fits):
+        parts.append(f"<h2>{html.escape(head)}</h2><p>{html.escape(text)}</p>{body}")
     rows = "".join(
         "<tr>"
         + "".join(
@@ -528,9 +612,10 @@ def main(argv: list[str] | None = None) -> int:
         for r in summary.iter_rows()
     )
     parts.append(
-        "<h2>Table</h2><table><thead><tr>"
+        "<h2>Table</h2><table class='sum'><thead><tr>"
         + "".join(f"<th>{html.escape(c)}</th>" for c in summary.columns)
-        + f"</tr></thead><tbody>{rows}</tbody></table></body></html>"
+        + f"</tr></thead><tbody>{rows}</tbody></table>"
+        f"<script>{SVG_HOVER_JS}</script></body></html>"
     )
     args.html.parent.mkdir(parents=True, exist_ok=True)
     args.html.write_text("".join(parts))

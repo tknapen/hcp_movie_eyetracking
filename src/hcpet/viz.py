@@ -5,13 +5,63 @@ and never call ``plt.show``/``savefig``/``close``. Final figures are composed by
 or pipeline rule that writes to ``results/figures/``.
 """
 
+import html
+import json
+import textwrap
+from typing import Any
+
 import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 from jaxtyping import Float
+from matplotlib.ticker import FuncFormatter
+from matplotlib.transforms import ScaledTranslation
 from numpy import ndarray as Array
 
 from hcpet.gaze import validate_gaze_frame
+
+# ------------------------------------------------------------------ project style
+# One plotting style for the project (lab-style/05-plotting.md). The colours are validated
+# steps of the dataviz reference palette, and each has one job in every figure:
+INK = "#191919"  # the model under evaluation; text
+INK2 = "#666666"  # axis labels, ticks, legends
+MUTED = "#9c9c9c"  # other models and references (pretrained, production, raw boxes)
+FAINT = "#c2c2c2"  # baselines and identity lines
+GRID = "#e7e7e7"
+NULL_C = "#00b894"  # the group-median null (categorical slot 3)
+ENC = {"AP": "#257de0", "PA": "#f47230"}  # phase-encoding direction (slots 1 and 2)
+# ENC and NULL_C pass the CVD and normal-vision separation checks for all pairs
+# (validate_palette.py --pairs all), so they can share any plot. Orange and aqua are below
+# 3:1 against white, so they always come with a legend or a direct label.
+STYLE: dict[str, object] = {
+    "font.family": "sans-serif",
+    "font.sans-serif": ["DejaVu Sans"],
+    "font.size": 9.5,
+    "text.color": INK,
+    "axes.edgecolor": FAINT,
+    "axes.labelcolor": INK2,
+    "axes.titlesize": 10.5,
+    "axes.titleweight": "bold",
+    "axes.titlelocation": "left",
+    "axes.titlecolor": INK,
+    "axes.spines.top": False,
+    "axes.spines.right": False,
+    "axes.grid": True,
+    "axes.axisbelow": True,
+    "grid.color": GRID,
+    "grid.linewidth": 0.8,
+    "xtick.color": FAINT,
+    "ytick.color": FAINT,
+    "xtick.labelcolor": INK2,
+    "ytick.labelcolor": INK2,
+    "legend.frameon": False,
+    "legend.fontsize": 9,
+    "lines.linewidth": 1.6,
+    "lines.solid_capstyle": "round",
+    "lines.solid_joinstyle": "round",
+    "svg.fonttype": "path",
+    "savefig.facecolor": "white",
+}
 
 
 def plot_gaze_trace(gaze: pl.DataFrame, *, ax: plt.Axes | None = None) -> plt.Axes:
@@ -382,6 +432,28 @@ def plot_deviation_by_flicker(
     return ax
 
 
+def _pts_up(ax: plt.Axes, pts: float) -> "ScaledTranslation":
+    """A transform offset ``pts`` points upwards (to stack a legend above the axes)."""
+    return ScaledTranslation(0, pts / 72, ax.figure.dpi_scale_trans)
+
+
+def _wrap(label: str, width: int = 12) -> str:
+    """A tick label broken onto lines of at most ``width`` characters (not at hyphens)."""
+    return "\n".join(textwrap.wrap(label, width, break_on_hyphens=False)) or label
+
+
+def _square_lims(v: Float[Array, " n"], step: float = 0.05) -> tuple[float, float]:
+    """Shared x/y limits for an equal-axes plot: the data range, padded, rounded to ``step``."""
+    v = v[np.isfinite(v)]
+    if v.size == 0:
+        return 0.0, 1.0
+    pad = max(float(np.ptp(v)) * 0.05, step / 2)
+    return (
+        float(np.floor((v.min() - pad) / step) * step),
+        float(np.ceil((v.max() + pad) / step) * step),
+    )
+
+
 def plot_paired_scores(
     new: dict[str, float],
     old: dict[str, float],
@@ -390,20 +462,53 @@ def plot_paired_scores(
     label_new: str = "new",
     label_old: str = "production",
     title: str = "",
+    lims: tuple[float, float] | None = None,
+    color: str = INK,
 ) -> plt.Axes:
-    """Per-subject scatter of two models' scores on shared subjects, with the identity line."""
+    """Per-subject scatter of two models' scores on shared subjects, with the identity line.
+
+    Subjects above the line score higher with the new model; their count and the median
+    difference are written in the lower-right corner. ``lims`` sets both axes (default: the
+    data range), so panels drawn side by side can share them.
+    """
     if ax is None:
         _, ax = plt.subplots(figsize=(4, 4), constrained_layout=True)
     keys = sorted(k for k in set(new) & set(old) if np.isfinite(new[k]) and np.isfinite(old[k]))
     x = np.array([old[k] for k in keys], dtype=np.float64)
     y = np.array([new[k] for k in keys], dtype=np.float64)
-    ax.plot([-1, 1], [-1, 1], color="0.6", lw=0.6)
-    ax.scatter(x, y, s=14, color="C0")
-    ax.set_xlim(-0.2, 1.0)
-    ax.set_ylim(-0.2, 1.0)
+    lo, hi = lims or _square_lims(np.concatenate([x, y]))
+    ax.plot([lo, hi], [lo, hi], color=FAINT, lw=1, zorder=1)
+    ax.annotate(
+        "equal",
+        (hi, hi),
+        xytext=(-4, -4),
+        textcoords="offset points",
+        ha="right",
+        va="top",
+        rotation=45,
+        rotation_mode="anchor",
+        fontsize=8,
+        color=INK2,
+    )
+    ax.scatter(x, y, s=24, color=color, edgecolors="white", linewidths=0.6, zorder=3)
+    if keys:
+        ax.text(
+            0.97,
+            0.04,
+            f"{int((y > x).sum())} of {len(keys)} above the line\n"
+            f"median difference {np.median(y - x):+.3f}",
+            transform=ax.transAxes,
+            ha="right",
+            va="bottom",
+            color=INK,
+            bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.85, "pad": 2},
+            zorder=4,
+        )
+    ax.set_xlim(lo, hi)
+    ax.set_ylim(lo, hi)
     ax.set_aspect("equal")
-    ax.set_xlabel(f"{label_old}: r vs own gaze")
-    ax.set_ylabel(f"{label_new}: r vs own gaze")
+    ax.set_xlabel(f"{label_old}: r with own gaze")
+    ax.set_ylabel(f"{label_new}: r with own gaze")
     ax.set_title(f"{title} (n = {len(keys)})")
     return ax
 
@@ -414,27 +519,81 @@ def plot_score_strips(
     ax: plt.Axes | None = None,
     ylabel: str = "r vs own gaze",
     title: str = "",
+    colors: dict[str, str] | None = None,
+    ref: float | None = None,
+    ref_label: str = "",
+    show_n: bool = False,
 ) -> plt.Axes:
-    """One box-and-strip column per model (dict order), the median written above each."""
+    """One box-and-strip column per model (dict order), the median written above each.
+
+    ``colors`` maps a model to its point colour; models not in it are drawn in MUTED, so
+    passing ``{model: INK}`` singles out the model under evaluation. ``ref`` draws a
+    horizontal line in the null's colour, labelled ``ref_label``; ``show_n`` puts each
+    column's n under its name.
+    """
     if ax is None:
         _, ax = plt.subplots(figsize=(1.6 + 1.2 * len(scores), 4), constrained_layout=True)
+    colors = colors or {}
     rng = np.random.default_rng(0)
-    for i, vals in enumerate(scores.values()):
+    ticks = []
+    for i, (name, vals) in enumerate(scores.items()):
         v = np.asarray(vals, dtype=np.float64)
         v = v[np.isfinite(v)]
+        ticks.append(_wrap(name) + (f"\nn = {v.size}" if show_n else ""))
         if v.size == 0:
             continue
-        ax.boxplot(v, positions=[i], widths=0.5, showfliers=False)
-        ax.scatter(i + rng.uniform(-0.15, 0.15, v.size), v, s=8, alpha=0.6, color=f"C{i}")
+        col = colors.get(name, MUTED)
+        ax.scatter(
+            i + rng.uniform(-0.16, 0.16, v.size),
+            v,
+            s=16,
+            color=col,
+            alpha=0.75,
+            edgecolors="white",
+            linewidths=0.4,
+            zorder=2,
+        )
+        ax.boxplot(
+            v,
+            positions=[i],
+            widths=0.46,
+            showfliers=False,
+            showcaps=False,
+            boxprops={"color": INK2, "linewidth": 0.9},
+            whiskerprops={"color": INK2, "linewidth": 0.9},
+            medianprops={"color": INK, "linewidth": 2.2, "solid_capstyle": "butt"},
+            zorder=3,
+        )
         ax.annotate(
             f"{np.median(v):.2f}",
             (i, float(v.max())),
-            xytext=(0, 4),
+            xytext=(0, 5),
             textcoords="offset points",
             ha="center",
-            fontsize=8,
+            va="bottom",
+            color=INK,
+            fontweight="bold" if col == INK else "normal",
         )
-    ax.set_xticks(range(len(scores)), list(scores), rotation=20)
+    if ref is not None and np.isfinite(ref):
+        ax.axhline(ref, color=NULL_C, lw=1.2, zorder=1)
+        if ref_label:
+            ax.annotate(
+                ref_label,
+                (1, ref),
+                xycoords=("axes fraction", "data"),
+                xytext=(4, 0),
+                textcoords="offset points",
+                ha="left",
+                va="center",
+                fontsize=8.5,
+                color=INK2,
+                annotation_clip=False,
+            )
+    ax.set_xticks(range(len(scores)), ticks)
+    ax.tick_params(axis="x", length=0)
+    ax.grid(axis="x", visible=False)
+    ax.set_xlim(-0.6, len(scores) - 0.4)
+    ax.margins(y=0.08)
     ax.set_ylabel(ylabel)
     ax.set_title(title)
     return ax
@@ -463,12 +622,420 @@ def plot_decoded_path(
         return a - (np.median(a[ok], axis=0) if ok.any() else 0.0)
 
     t = np.arange(len(own))
-    for ax, i, name in ((ax_x, 0, "x"), (ax_y, 1, "y")):
-        ax.plot(t, c(median)[:, i], color="0.6", lw=0.8, label="training median")
-        ax.plot(t, c(own)[:, i], color="C0", lw=0.8, label="own gaze")
-        ax.plot(t, c(pred)[:, i], color="C3", lw=0.8, label="decoded")
+    for ax, i, name in ((ax_x, 0, "horizontal"), (ax_y, 1, "vertical")):
+        ax.plot(t, c(own)[:, i], color=MUTED, lw=1.6, label="own gaze (eye tracker)")
+        ax.plot(t, c(median)[:, i], color=NULL_C, lw=1.0, label="training median (the null)")
+        ax.plot(t, c(pred)[:, i], color=INK, lw=1.0, label="decoded from the eyes")
         ax.set_ylabel(f"{name} (dva)")
-    ax_x.set_title(title)
-    ax_x.legend(loc="upper right", frameon=False, ncol=3, fontsize=8)
-    ax_y.set_xlabel("TR")
+        ax.grid(axis="x", visible=False)
+    ax_x.set_title(title, pad=22)
+    ax_x.legend(
+        loc="lower left", bbox_to_anchor=(0, 1.0), ncol=3, borderaxespad=0.1, handlelength=1.8
+    )
+    ax_y.set_xlabel("time (TR = 1 s)")
     return ax_x, ax_y
+
+
+def plot_dot_rows(
+    values: dict[str, dict[str, float]],
+    *,
+    styles: dict[str, dict[str, Any]],
+    ax: plt.Axes | None = None,
+    xlabel: str = "",
+    label: str | None = None,
+) -> plt.Axes:
+    """A dot plot: one row per key of ``values`` (top to bottom), one marker per series.
+
+    ``styles`` maps each series to its scatter keywords (marker, colours, size) and sets the
+    legend's order; the value of the series named ``label`` is written above its dot.
+    """
+    if ax is None:
+        _, ax = plt.subplots(figsize=(6, 0.8 + 0.45 * len(values)), constrained_layout=True)
+    rows = list(values)
+    for s, kw in styles.items():  # legend entries, whatever the first row holds
+        ax.scatter([], [], label=s, **kw)
+    for j, row in enumerate(rows):
+        y = len(rows) - 1 - j
+        ax.axhline(y, color=GRID, lw=0.8, zorder=0)
+        for s, kw in styles.items():
+            v = values[row].get(s)
+            if v is None or not np.isfinite(v):
+                continue
+            ax.scatter([v], [y], zorder=3, **kw)
+            if s == label:
+                ax.annotate(
+                    f"{v:.2f}",
+                    (v, y),
+                    xytext=(0, 7),
+                    textcoords="offset points",
+                    ha="center",
+                    va="bottom",
+                    fontsize=8.5,
+                    color=INK,
+                )
+    ax.set_yticks(range(len(rows)), rows[::-1])
+    ax.tick_params(axis="y", length=0)
+    ax.grid(axis="y", visible=False)
+    ax.spines["left"].set_visible(False)
+    ax.set_ylim(-0.6, len(rows) - 0.4)
+    ax.set_xlabel(xlabel)
+    ax.legend(
+        loc="lower left",
+        bbox_to_anchor=(0, 1.0),
+        ncol=len(styles),
+        borderaxespad=0.3,
+        handletextpad=0.3,
+        columnspacing=1.4,
+    )
+    return ax
+
+
+def plot_identity_scatter(
+    groups: dict[str, tuple[Float[Array, " n"], Float[Array, " n"]]],
+    *,
+    colors: dict[str, str] | None = None,
+    ax: plt.Axes | None = None,
+    xlabel: str = "",
+    ylabel: str = "",
+    title: str = "",
+    note: str = "",
+    lims: tuple[float, float] | None = None,
+) -> plt.Axes:
+    """y against x on equal axes with the identity line, one colour per group.
+
+    Two or more groups get a legend with each group's n; ``note`` is written in the
+    upper-left corner.
+    """
+    if ax is None:
+        _, ax = plt.subplots(figsize=(4.2, 4.2), constrained_layout=True)
+    colors = colors or {}
+    allv = np.concatenate(
+        [np.r_[np.asarray(x, float), np.asarray(y, float)] for x, y in groups.values()]
+    )
+    lo, hi = lims or _square_lims(allv)
+    ax.plot([lo, hi], [lo, hi], color=FAINT, lw=1, zorder=1)
+    for name, (x, y) in groups.items():
+        x, y = np.asarray(x, np.float64), np.asarray(y, np.float64)
+        ok = np.isfinite(x) & np.isfinite(y)
+        ax.scatter(
+            x[ok],
+            y[ok],
+            s=20,
+            color=colors.get(name, INK),
+            alpha=0.85,
+            edgecolors="white",
+            linewidths=0.5,
+            zorder=3,
+            label=f"{name} (n = {int(ok.sum())})",
+        )
+    if note:
+        ax.text(0.04, 0.96, note, transform=ax.transAxes, ha="left", va="top", color=INK)
+    if len(groups) > 1:  # upper left, under the note: the identity scatter's emptiest corner
+        ax.legend(
+            loc="upper left", bbox_to_anchor=(0.02, 0.84 if note else 0.98), handletextpad=0.2
+        )
+    ax.set_xlim(lo, hi)
+    ax.set_ylim(lo, hi)
+    ax.set_aspect("equal")
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+    return ax
+
+
+def plot_step_hists(
+    values: dict[str, Float[Array, " n"]],
+    *,
+    colors: dict[str, str],
+    bins: Float[Array, " b"] | int = 40,
+    ax: plt.Axes | None = None,
+    xlabel: str = "",
+    ylabel: str = "runs",
+    title: str = "",
+    logx: bool = False,
+    fmt: str = ".2f",
+) -> plt.Axes:
+    """Overlaid step histograms, one per group, each median marked by a triangle above the
+    axes; the legend gives each group's n and median."""
+    if ax is None:
+        _, ax = plt.subplots(figsize=(5, 3), constrained_layout=True)
+    for name, vals in values.items():
+        v = np.asarray(vals, dtype=np.float64)
+        v = v[np.isfinite(v)]
+        if v.size == 0:
+            continue
+        m = float(np.median(v))
+        col = colors.get(name, INK)
+        ax.hist(
+            v,
+            bins=bins if isinstance(bins, int) else [float(b) for b in bins],
+            histtype="step",
+            color=col,
+            lw=1.8,
+            label=f"{name}: n = {v.size}, median {m:{fmt}}",
+        )
+        ax.plot(
+            [m],
+            [1.0],
+            marker="v",
+            ms=8,
+            color=col,
+            markeredgecolor="white",
+            markeredgewidth=0.8,
+            transform=ax.get_xaxis_transform(),
+            clip_on=False,
+            zorder=4,
+        )
+    if logx:
+        ax.set_xscale("log")
+        ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
+    ax.grid(axis="x", visible=False)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    leg = ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), borderaxespad=0)
+    leg.set_bbox_to_anchor((0, 1.0), transform=ax.transAxes + _pts_up(ax, 12))
+    ax.set_title(title, pad=14 + 14 * len(values))  # above the legend
+    return ax
+
+
+def plot_contour_overlay(
+    base: Float[Array, "h w"],
+    contours: dict[str, Float[Array, "h w"]],
+    *,
+    colors: dict[str, str],
+    level: float,
+    ax: plt.Axes | None = None,
+    title: str = "",
+) -> plt.Axes:
+    """A grey image with one iso-contour per labelled image drawn on top (e.g. the edges of
+    the AP and PA images of one session). Images are scaled to about [0, 1]."""
+    if ax is None:
+        _, ax = plt.subplots(figsize=(4, 3), constrained_layout=True)
+    ax.imshow(base, cmap="gray", origin="lower", vmin=0, vmax=1)
+    for name, img in contours.items():
+        ax.contour(
+            img, levels=[level], colors=colors.get(name, INK), linewidths=1.0, origin="lower"
+        )
+    ax.set_title(title)
+    ax.set_axis_off()
+    return ax
+
+
+# ------------------------------------------------------------------ inline SVG (HTML pages)
+# Line panels drawn as inline SVG for dashboards that switch between light and dark: colours
+# are CSS variables (SVG_CSS), and SVG_HOVER_JS adds a crosshair and a tooltip listing every
+# series at the step under the pointer (or the last step, on keyboard focus).
+SVG_CSS = (
+    ":root{--viz-ink:light-dark(#191919,#efefef);--viz-ink2:light-dark(#666666,#9c9c9c);"
+    "--viz-muted:light-dark(#9c9c9c,#7d7d7d);--viz-faint:light-dark(#c2c2c2,#474747);"
+    "--viz-grid:light-dark(#e7e7e7,#303030);--viz-null:light-dark(#00b894,#00a888);"
+    "--viz-ap:light-dark(#257de0,#338ced);--viz-pa:light-dark(#f47230,#e76624);"
+    "--viz-surface:light-dark(#ffffff,#191919)}"
+    ".vz-fig{position:relative;margin:0}.vz-fig h4{font-size:14px;font-weight:600;margin:0 0 2px;"
+    "color:var(--viz-ink)}.vz-fig .vz-sub{font-size:12.5px;color:var(--viz-ink2);margin:0 0 4px}"
+    ".vz-fig svg.vz-panel{display:block;width:100%;height:auto;overflow:visible}"
+    ".vz-fig svg.vz-panel:focus-visible{outline:2px solid var(--viz-ink);outline-offset:2px}"
+    ".vz-legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;color:var(--viz-ink);"
+    "margin:4px 0 10px}.vz-legend span{display:inline-flex;align-items:center;gap:6px}"
+    ".vz-tip{position:absolute;pointer-events:none;background:var(--viz-surface);"
+    "border:1px solid var(--viz-faint);box-shadow:0 2px 8px rgba(0,0,0,.12);padding:6px 9px;"
+    "font-size:12.5px;line-height:1.45;color:var(--viz-ink);opacity:0;white-space:nowrap;z-index:5}"
+    ".vz-tip b{font-variant-numeric:tabular-nums}.vz-tip .k{color:var(--viz-ink2)}"
+    ".vz-fig details{font-size:12.5px;margin:4px 0 0}.vz-fig summary{cursor:pointer;"
+    "color:var(--viz-ink2)}.vz-fig table{border-collapse:collapse;margin:4px 0;"
+    "font-variant-numeric:tabular-nums}.vz-fig td,.vz-fig th{padding:2px 8px;text-align:right;"
+    "border-bottom:1px solid var(--viz-grid)}.vz-fig th{color:var(--viz-ink2);font-weight:500}"
+    "@media (prefers-reduced-motion:no-preference){.vz-tip{transition:opacity .1s}}"
+    ".vz-scroll{overflow-x:auto;overflow-y:hidden}@media (max-width:600px){.vz-scroll "
+    "svg.vz-panel{min-width:430px}}"
+    ".vz-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));"
+    "gap:10px 32px;margin:0 0 22px}.vz-four{grid-template-columns:repeat(auto-fit,"
+    "minmax(min(100%,260px),1fr))}.vz-legends{display:flex;flex-wrap:wrap;gap:0 40px;"
+    "margin:6px 0 12px}.vz-legends b{display:block;font-size:12.5px;font-weight:600;"
+    "color:var(--viz-ink2);margin:0}"
+)
+
+
+def _line_key(color: str, width: float = 2, dash: bool = False, opacity: float = 1) -> str:
+    d = ' stroke-dasharray="5 3"' if dash else ""
+    return (
+        f'<svg width="24" height="10" aria-hidden="true"><line x1="1" x2="23" y1="5" y2="5" '
+        f'stroke="{color}" stroke-width="{width}" stroke-opacity="{opacity}" '
+        f'stroke-linecap="round"{d}/></svg>'
+    )
+
+
+def html_legend(items: list[dict[str, Any]]) -> str:
+    """A legend row for SVG line panels: each item's label after a line key drawn like the
+    series (color, width, dash, opacity)."""
+    spans = "".join(
+        f"<span>{_line_key(str(i['color']), float(i.get('width', 2)), bool(i.get('dash')), float(i.get('opacity', 1)))}"
+        f"{html.escape(str(i['label']))}</span>"
+        for i in items
+    )
+    return f'<div class="vz-legend">{spans}</div>'
+
+
+def _ticks(lo: float, hi: float, n: int = 5) -> list[float]:
+    span = hi - lo
+    step = 10 ** np.floor(np.log10(span / n))
+    for m in (1, 2, 2.5, 5, 10):
+        if span / (step * m) <= n:
+            step *= m
+            break
+    return [float(t) for t in np.arange(np.ceil(lo / step) * step, hi + 1e-9, step)]
+
+
+def _dodge(
+    labels: list[tuple[float, str]], *, gap: float, lo: float, hi: float
+) -> list[tuple[float, str]]:
+    """Move labels (y, text) apart vertically so neighbours are at least ``gap`` apart and
+    all lie within [lo, hi]; a label with room to spare stays where it is."""
+    if not labels:
+        return []
+    items = sorted(labels)
+    ys = [y for y, _ in items]
+    for _ in range(50):  # push overlapping neighbours apart, symmetrically
+        moved = False
+        for i in range(1, len(ys)):
+            d = ys[i] - ys[i - 1]
+            if d < gap - 1e-6:
+                ys[i - 1] -= (gap - d) / 2
+                ys[i] += (gap - d) / 2
+                moved = True
+        if not moved:
+            break
+    ys[0] = max(ys[0], lo)  # then into bounds, moving only the labels in the way
+    for i in range(1, len(ys)):
+        ys[i] = max(ys[i], ys[i - 1] + gap)
+    ys[-1] = min(ys[-1], hi)
+    for i in range(len(ys) - 2, -1, -1):
+        ys[i] = min(ys[i], ys[i + 1] - gap)
+    return [(y, t) for y, (_, t) in zip(ys, items, strict=True)]
+
+
+def svg_line_panel(
+    series: list[dict[str, Any]],
+    *,
+    x_max: float,
+    y_range: tuple[float, float],
+    ylabel: str,
+    xlabel: str = "training step",
+    hlines: list[tuple[float, str, str]] | None = None,
+    aria: str = "",
+    w: int = 460,
+    h: int = 230,
+) -> str:
+    """One line panel as inline SVG (colours from SVG_CSS; hover from SVG_HOVER_JS).
+
+    Each series: ``x``, ``y``, ``color`` (a CSS colour), and optionally ``width``, ``dash``,
+    ``opacity``, ``label`` (the tooltip name; unlabelled series are drawn, not listed) and
+    ``end`` (a short direct label in the right margin at the line's last value; labels
+    that would overlap are nudged apart). ``hlines``: (value, label, colour) reference
+    lines across the panel, labelled at the left on a halo.
+    """
+    longest = max((len(str(s["end"])) for s in series if s.get("end")), default=0)
+    x0, x1, y0, y1 = 50, w - max(16, round(12 + 6.4 * longest)), 10, h - 34  # room for end labels
+    lo, hi = y_range
+
+    def X(v: float) -> float:
+        return x0 + v / x_max * (x1 - x0)
+
+    def Y(v: float) -> float:
+        return y1 - (v - lo) / (hi - lo) * (y1 - y0)
+
+    out = [
+        f'<svg class="vz-panel" viewBox="0 0 {w} {h}" role="img" tabindex="0" '
+        f'aria-label="{html.escape(aria)}" font-family="system-ui,-apple-system,Segoe UI,sans-serif" '
+        f'font-size="11" data-geom="{x0},{x1},{y0},{y1},{x_max},{lo},{hi}" '
+    ]
+    data = [
+        {
+            "label": s["label"],
+            "color": s["color"],
+            "dash": bool(s.get("dash")),
+            "x": [round(float(a), 1) for a in s["x"]],
+            "y": [None if not np.isfinite(b) else round(float(b), 4) for b in s["y"]],
+        }
+        for s in series
+        if s.get("label")
+    ]
+    out.append(f'data-series="{html.escape(json.dumps(data))}">')
+    out.extend(
+        f'<line x1="{x0}" x2="{x1}" y1="{Y(t):.1f}" y2="{Y(t):.1f}" stroke="var(--viz-grid)"/>'
+        f'<text x="{x0 - 6}" y="{Y(t) + 4:.1f}" text-anchor="end" fill="var(--viz-ink2)">{t:g}</text>'
+        for t in _ticks(lo, hi, 4)
+    )
+    out.extend(
+        f'<text x="{X(t):.1f}" y="{y1 + 16}" text-anchor="middle" fill="var(--viz-ink2)">{t / 1000:g}k</text>'
+        for t in _ticks(0, x_max, 4)
+    )
+    out.append(
+        f'<line x1="{x0}" x2="{x1}" y1="{y1}" y2="{y1}" stroke="var(--viz-faint)"/>'
+        f'<text x="{(x0 + x1) / 2:.1f}" y="{h - 4}" text-anchor="middle" fill="var(--viz-ink2)">{html.escape(xlabel)}</text>'
+        f'<text transform="translate(12 {(y0 + y1) / 2:.1f}) rotate(-90)" text-anchor="middle" '
+        f'fill="var(--viz-ink2)">{html.escape(ylabel)}</text>'
+    )
+    out.extend(
+        f'<line x1="{x0}" x2="{x1}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" stroke="{col}" stroke-width="1.2"/>'
+        for v, _, col in hlines or []
+    )
+    ends: list[tuple[float, str]] = []
+    for s in series:
+        pts = [
+            (X(float(a)), Y(float(b)))
+            for a, b in zip(s["x"], s["y"], strict=True)
+            if np.isfinite(b)
+        ]
+        if len(pts) < 2:
+            continue
+        d = " ".join(f"{a:.1f},{b:.1f}" for a, b in pts)
+        dash = ' stroke-dasharray="5 3"' if s.get("dash") else ""
+        out.append(
+            f'<polyline points="{d}" fill="none" stroke="{s["color"]}" stroke-width="{s.get("width", 2)}" '
+            f'stroke-opacity="{s.get("opacity", 1)}" stroke-linejoin="round" stroke-linecap="round"{dash}/>'
+        )
+        if s.get("end"):
+            ends.append((pts[-1][1], str(s["end"])))
+    out.extend(
+        f'<text x="{x1 + 6}" y="{yy + 4:.1f}" fill="var(--viz-ink)">{html.escape(lab)}</text>'
+        for yy, lab in _dodge(ends, gap=12, lo=y0, hi=h - 6)
+    )
+    out.extend(  # reference-line labels last, on a halo, so no line runs through them
+        f'<text x="{x0 + 4}" y="{Y(v) - 4:.1f}" fill="var(--viz-ink2)" paint-order="stroke" '
+        f'stroke="var(--viz-surface)" stroke-width="4" stroke-linejoin="round">'
+        f"{html.escape(lab)}</text>"
+        for v, lab, _ in hlines or []
+    )
+    out.append(
+        f'<line class="vz-x" x1="0" x2="0" y1="{y0}" y2="{y1}" stroke="var(--viz-ink2)" opacity="0"/>'
+        "</svg>"
+    )
+    return "".join(out)
+
+
+SVG_HOVER_JS = """
+(()=>{const f=v=>v==null?'\\u2013':v.toFixed(3);
+for(const svg of document.querySelectorAll('svg.vz-panel')){
+  const fig=svg.closest('.vz-fig');if(!fig)continue;
+  let tip=fig.querySelector('.vz-tip');if(!tip){tip=document.createElement('div');tip.className='vz-tip';fig.appendChild(tip)}
+  const [x0,x1,y0,y1,xm]=svg.dataset.geom.split(',').map(Number),S=JSON.parse(svg.dataset.series),xh=svg.querySelector('.vz-x');
+  const xs=[...new Set(S.flatMap(s=>s.x))].sort((a,b)=>a-b);if(!xs.length)continue;
+  function show(step,px,py){
+    tip.replaceChildren();const h=document.createElement('div');h.className='k';h.textContent='step '+step.toLocaleString();tip.appendChild(h);
+    for(const s of S){let i=-1,d=1e18;s.x.forEach((v,j)=>{const e=Math.abs(v-step);if(e<d&&s.y[j]!=null){d=e;i=j}});
+      if(i<0||d>(xs[xs.length-1]-xs[0])/8)continue;
+      const r=document.createElement('div'),k=document.createElementNS('http://www.w3.org/2000/svg','svg');k.setAttribute('width','18');k.setAttribute('height','8');
+      const l=document.createElementNS('http://www.w3.org/2000/svg','line');for(const [a,b] of [['x1',1],['x2',17],['y1',4],['y2',4],['stroke',s.color],['stroke-width',2.5]])l.setAttribute(a,b);if(s.dash)l.setAttribute('stroke-dasharray','4 2.5');k.appendChild(l);
+      const b=document.createElement('b');b.textContent=f(s.y[i]);const t=document.createElement('span');t.className='k';t.textContent=' '+s.label;
+      r.append(k,' ',b,t);tip.appendChild(r)}
+    const X=x0+step/xm*(x1-x0);xh.setAttribute('x1',X);xh.setAttribute('x2',X);xh.setAttribute('opacity',.5);
+    tip.style.opacity=1;const W=fig.clientWidth,tw=tip.offsetWidth;tip.style.left=Math.max(0,Math.min(W-tw,px+14))+'px';tip.style.top=Math.max(0,py-10)+'px'}
+  function hide(){tip.style.opacity=0;xh.setAttribute('opacity',0)}
+  svg.addEventListener('pointermove',e=>{const r=svg.getBoundingClientRect(),fr=fig.getBoundingClientRect(),sc=r.width/svg.viewBox.baseVal.width;
+    const vx=(e.clientX-r.left)/sc,step=(vx-x0)/(x1-x0)*xm;let best=xs[0];for(const v of xs)if(Math.abs(v-step)<Math.abs(best-step))best=v;
+    show(best,e.clientX-fr.left,e.clientY-fr.top)});
+  svg.addEventListener('pointerleave',hide);svg.addEventListener('blur',hide);
+  svg.addEventListener('focus',()=>{const r=svg.getBoundingClientRect(),fr=fig.getBoundingClientRect();show(xs[xs.length-1],r.right-fr.left-160,r.top-fr.top+10)});
+}})();
+"""

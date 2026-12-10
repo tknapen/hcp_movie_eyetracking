@@ -27,19 +27,32 @@ import numpy as np
 import polars as pl
 import yaml
 
+from hcpet.viz import (
+    ENC,
+    INK,
+    STYLE,
+    plot_contour_overlay,
+    plot_identity_scatter,
+    plot_step_hists,
+)
+
 CFG = yaml.safe_load(Path("configs/preproc7t.yaml").read_text())
 OUT = Path(CFG["out_dir"])
 BOX = Path(CFG["box_dir"])
 DASH = Path("results/dashboard/dash_preproc7t.html")
 SUBJ = {"subject": pl.String}
-AP_C, PA_C = "#2a6fb0", "#c2571a"
 
 
-def fig_html(fig: plt.Figure) -> str:
+def fig_html(fig: plt.Figure, alt: str = "") -> str:
+    """The figure as an embedded SVG image (vector: sharp at any zoom)."""
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=110, bbox_inches="tight")
+    fig.savefig(buf, format="svg", bbox_inches="tight", dpi=150)
     plt.close(fig)
-    return f"<img src='data:image/png;base64,{base64.b64encode(buf.getvalue()).decode()}'>"
+    data = base64.b64encode(buf.getvalue()).decode()
+    return (
+        f"<img style='max-width:100%;height:auto;display:block;margin:.6em 0' "
+        f"alt='{html.escape(alt, quote=True)}' src='data:image/svg+xml;base64,{data}'>"
+    )
 
 
 def table_html(df: pl.DataFrame, digits: int = 3, raw: set[str] | None = None) -> str:
@@ -83,8 +96,8 @@ def collect() -> tuple[pl.DataFrame, pl.DataFrame]:
     return rq, sq
 
 
-def overlay(session: str, runs: pl.DataFrame) -> plt.Figure | None:
-    """AP (blue) vs PA (orange) SBRef edges on a sagittal slice through one eye."""
+def overlay(session: str, runs: pl.DataFrame, what: str) -> plt.Figure | None:
+    """AP vs PA SBRef edges on a sagittal slice through one eye, before and after topup."""
     rr = runs.filter(pl.col("session") == session)
     if set(rr["encoding"]) != {"AP", "PA"}:
         return None
@@ -97,25 +110,28 @@ def overlay(session: str, runs: pl.DataFrame) -> plt.Figure | None:
     if not eyes.any():
         return None
     x = int(np.median(np.nonzero(eyes)[0][np.nonzero(eyes)[0] < se.shape[0] // 2]))
-    fig, axes = plt.subplots(1, 2, figsize=(7, 3.4))
+    fig, axes = plt.subplots(1, 2, figsize=(8, 3.4), constrained_layout=True)
     for ax, kind, title in zip(
-        axes, ("sbref_rigid", "sbref_dc"), ("rigid only (distorted)", "after topup"), strict=True
+        axes, ("sbref_rigid", "sbref_dc"), ("Rigid alignment only", "After topup"), strict=True
     ):
-        for enc, col in (("AP", AP_C), ("PA", PA_C)):
+        sl = {}
+        for enc in ("AP", "PA"):
             run = rr.filter(pl.col("encoding") == enc)["run"][0]
             img = np.asanyarray(nib.load(OUT / "runs" / run / f"{kind}.nii.gz").dataobj, np.float32)
-            sl = img[x].T
-            sl = sl / (np.percentile(sl, 99.5) + 1e-6)
-            if enc == "AP":
-                ax.imshow(sl, cmap="gray", origin="lower", vmin=0, vmax=1)
-            ax.contour(sl, levels=[0.35], colors=col, linewidths=0.8, origin="lower")
-        ax.set_title(title, fontsize=9)
-        ax.set_axis_off()
-    fig.suptitle(f"{session}: AP (blue) vs PA (orange) SBRef, sagittal x={x}", fontsize=9)
+            sl[enc] = img[x].T / (np.percentile(img[x], 99.5) + 1e-6)
+        plot_contour_overlay(sl["AP"], sl, colors=ENC, level=0.35, ax=ax, title=title)
+    handles = [plt.Line2D([], [], color=ENC[e], lw=2, label=f"{e} SBRef edge") for e in ENC]
+    fig.legend(handles=handles, loc="outside lower left", ncol=2)
+    fig.suptitle(f"{what}: session {session}, sagittal slice x = {x}", x=0.0, ha="left")
     return fig
 
 
 def main() -> int:
+    with plt.rc_context(STYLE):
+        return build()
+
+
+def build() -> int:
     rq, sq = collect()
     rq.write_csv(OUT / "qc_runs.tsv", separator="\t")
     sq.write_csv(OUT / "qc_sessions.tsv", separator="\t")
@@ -151,18 +167,29 @@ def main() -> int:
             .sort("encoding")
         )
         parts += ["<h2>Head motion (mcflirt to the SBRef)</h2>", table_html(motion_tab)]
-        fig, axes = plt.subplots(1, 2, figsize=(9, 3))
-        for enc, col in (("AP", AP_C), ("PA", PA_C)):
-            d = done.filter(pl.col("encoding") == enc)
-            axes[0].hist(d["fd_median"], bins=40, histtype="step", color=col, label=enc)
-            axes[1].hist(d["max_trans_mm"], bins=40, histtype="step", color=col, label=enc)
-        axes[0].set_xlabel("median framewise displacement per run (mm)")
-        axes[1].set_xlabel("maximum translation from the first volume (mm)")
-        for ax in axes:
-            ax.set_ylabel("runs")
-            ax.legend(frameon=False)
-            ax.spines[["top", "right"]].set_visible(False)
-        parts.append(fig_html(fig))
+        by = {e: done.filter(pl.col("encoding") == e) for e in ENC}
+        fig, axes = plt.subplots(1, 2, figsize=(11, 3.6), constrained_layout=True)
+        fd = np.concatenate([d["fd_median"].to_numpy() for d in by.values()])
+        plot_step_hists(
+            {e: d["fd_median"].to_numpy() for e, d in by.items()},
+            colors=ENC,
+            bins=np.linspace(0, float(np.nanmax(fd)) * 1.02, 41),
+            ax=axes[0],
+            xlabel="median framewise displacement per run (mm)",
+        )
+        mt = np.concatenate([d["max_trans_mm"].to_numpy() for d in by.values()])
+        plot_step_hists(
+            {e: d["max_trans_mm"].to_numpy() for e, d in by.items()},
+            colors=ENC,
+            bins=np.geomspace(max(float(np.nanmin(mt)), 0.02), float(np.nanmax(mt)) * 1.05, 41),
+            ax=axes[1],
+            xlabel="largest translation from the first volume (mm, log scale)",
+            logx=True,
+        )
+        parts += [
+            fig_html(fig, "Distributions of head motion per run, AP and PA"),
+            "<p class='note'>One count per run; triangles mark the medians.</p>",
+        ]
         worst = done.sort("max_trans_mm", descending=True).head(15)
         parts += [
             "<p class='note'>Largest excursions:</p>",
@@ -211,23 +238,32 @@ def main() -> int:
             }
         )
         parts += ["<p class='note'>Medians over sessions:</p>", table_html(summ)]
-        fig, ax = plt.subplots(figsize=(4.2, 3.8))
-        ax.scatter(b, a, s=10, color="#444", alpha=0.7)
-        hi = float(max(b.max(), a.max())) * 1.05
-        ax.plot([0, hi], [0, hi], color="#aaa", lw=1)
-        ax.set_xlabel("AP-PA offset, rigid only (mm)")
-        ax.set_ylabel("after correction (mm)")
-        ax.spines[["top", "right"]].set_visible(False)
-        parts.append(fig_html(fig))
-        order = s2.sort("resid_mm_after")
-        picks = {order["session"][0], order["session"][order.height // 2], order["session"][-1]}
-        parts.append(
-            "<p class='note'>Examples (smallest, median and largest residual after correction):</p>"
+        fig, ax = plt.subplots(figsize=(5, 5), constrained_layout=True)
+        plot_identity_scatter(
+            {"sessions": (b, a)},
+            colors={"sessions": INK},
+            ax=ax,
+            xlabel="AP-PA offset, rigid alignment only (mm)",
+            ylabel="AP-PA offset after topup (mm)",
+            title=f"Residual AP-PA offset per session (n = {len(b)})",
+            note=f"below the line (smaller after topup):\n{int((a < b).sum())} of {len(b)} sessions",
+            lims=(0.0, float(np.ceil(max(b.max(), a.max())))),
         )
-        for s in sorted(picks):
-            f = overlay(s, rq)
+        parts.append(fig_html(fig, "Per session, AP-PA offset before and after topup"))
+        order = s2.sort("resid_mm_after")
+        picks = {
+            order["session"][0]: "Smallest residual",
+            order["session"][order.height // 2]: "Median residual",
+            order["session"][-1]: "Largest residual",
+        }
+        parts.append(
+            "<p class='note'>Examples: the sessions with the smallest, median and largest "
+            "residual after correction.</p>"
+        )
+        for s, what in picks.items():
+            f = overlay(s, rq, what)
             if f is not None:
-                parts.append(fig_html(f))
+                parts.append(fig_html(f, f"{what}: AP and PA SBRef edges, before and after topup"))
     if "eye_ratio_mean" in done.columns and done["eye_ratio_mean"].drop_nulls().len():
         e = done.filter(pl.col("eye_ratio_mean").is_not_null())
         tab = (
@@ -264,20 +300,16 @@ def main() -> int:
             f"saturates at TR 1 s.{txt}</p>",
             table_html(tab),
         ]
-        fig, ax = plt.subplots(figsize=(6, 3))
-        for enc, col in (("AP", AP_C), ("PA", PA_C)):
-            ax.hist(
-                e.filter(pl.col("encoding") == enc)["eye_ratio_mean"],
-                bins=40,
-                histtype="step",
-                color=col,
-                label=enc,
-            )
-        ax.set_xlabel("eye / superior-brain intensity, corrected run mean")
-        ax.set_ylabel("runs")
-        ax.legend(frameon=False)
-        ax.spines[["top", "right"]].set_visible(False)
-        parts.append(fig_html(fig))
+        fig, ax = plt.subplots(figsize=(7, 3.6), constrained_layout=True)
+        er = e["eye_ratio_mean"].to_numpy()
+        plot_step_hists(
+            {enc: e.filter(pl.col("encoding") == enc)["eye_ratio_mean"].to_numpy() for enc in ENC},
+            colors=ENC,
+            bins=np.linspace(0, float(np.nanmax(er)) * 1.02, 41),
+            ax=ax,
+            xlabel="eye / superior-brain intensity, corrected run mean",
+        )
+        parts.append(fig_html(fig, "Distribution of eye-to-brain intensity per run, AP and PA"))
     if done.height:
         rows = done.with_columns(
             pl.when(pl.col("report"))
