@@ -341,6 +341,9 @@ def main(argv: list[str] | None = None) -> int:
             "recovered",
             "box",
         )
+        # fold -1 = never held out. With --folds-from that can now include a subject whose
+        # run passes placement only on the new boxes (192439 MOVIE3_PA on mcsdc): train only.
+        .filter(pl.col("fold") >= 0)
         .sort("seed", "fold", "subject", "movie")
     )
     test_rows.write_csv(OUT / "test_runs.tsv", separator="\t")

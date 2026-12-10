@@ -157,6 +157,9 @@ def discover_models(include_tags: bool, only: list[str] | None = None) -> list[s
 
 def score_runs(models: list[str], min_n: int) -> pl.DataFrame:
     tests = pl.read_csv(CV / "test_runs.tsv", separator="\t", schema_overrides=SUBJ)
+    # fold -1: a subject the (frozen) folds never hold out; gm_cv_mcsdc's first build listed one
+    # such run (build_gm_cv.py now drops them). No model predicts it, so it is not a test run.
+    tests = tests.filter(pl.col("fold") >= 0)
     folds = pl.read_csv(CV / "folds.tsv", separator="\t", schema_overrides=SUBJ)
     tests = tests.join(
         folds.select("seed", "subject", "prod_fair", "in_prod_train"), on=["seed", "subject"]
