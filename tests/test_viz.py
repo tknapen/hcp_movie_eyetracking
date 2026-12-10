@@ -219,6 +219,23 @@ def test_svg_line_panel_carries_series_for_the_hover_layer():
     assert ">null</text>" in svg and ">a</text>" in svg
 
 
+def test_svg_line_panel_custom_x_ticks_and_labelled_vertical_lines():
+    svg = svg_line_panel(
+        [{"x": [0, 1000, 3000], "y": [2.8, 2.5, 3.0], "color": "black"}],
+        x_max=3000,
+        y_range=(2.4, 3.1),
+        ylabel="loss",
+        xticks=[(0, "1e-6"), (3000, "1e-3")],
+        vlines=[(1778, "6e-5", "grey"), (1800, "L*", "grey")],
+    )
+    assert ">1e-6</text>" in svg and ">1e-3</text>" in svg
+    assert ">0k</text>" not in svg  # the custom ticks replace the step ticks
+    xs = [float(m) for m in re.findall(r'<line x1="([\d.]+)" x2="\1" y1=', svg)]
+    assert len(xs) == 2 and abs(xs[1] - xs[0]) < 5
+    labels = re.findall(r'<text x="[\d.]+" y="([\d.]+)"[^>]*>(6e-5|L\*)</text>', svg)
+    assert len(labels) == 2 and labels[0][0] != labels[1][0]  # close labels are staggered
+
+
 def test_html_legend_lists_every_item():
     out = html_legend(
         [{"label": "AP <runs>", "color": "blue"}, {"label": "ref", "color": "grey", "dash": True}]

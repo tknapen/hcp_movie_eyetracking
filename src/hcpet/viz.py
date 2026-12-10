@@ -948,6 +948,8 @@ def svg_line_panel(
     ylabel: str,
     xlabel: str = "training step",
     hlines: list[tuple[float, str, str]] | None = None,
+    vlines: list[tuple[float, str, str]] | None = None,
+    xticks: list[tuple[float, str]] | None = None,
     aria: str = "",
     w: int = 460,
     h: int = 230,
@@ -958,7 +960,9 @@ def svg_line_panel(
     ``opacity``, ``label`` (the tooltip name; unlabelled series are drawn, not listed) and
     ``end`` (a short direct label in the right margin at the line's last value; labels
     that would overlap are nudged apart). ``hlines``: (value, label, colour) reference
-    lines across the panel, labelled at the left on a halo.
+    lines across the panel, labelled at the left on a halo. ``vlines``: (x, label, colour)
+    reference lines down the panel, labelled at the top; labels that would overlap go a row
+    lower. ``xticks``: (x, label) pairs that replace the default "<n>k" step ticks.
     """
     longest = max((len(str(s["end"])) for s in series if s.get("end")), default=0)
     x0, x1, y0, y1 = 50, w - max(16, round(12 + 6.4 * longest)), 10, h - 34  # room for end labels
@@ -992,9 +996,10 @@ def svg_line_panel(
         f'<text x="{x0 - 6}" y="{Y(t) + 4:.1f}" text-anchor="end" fill="var(--viz-ink2)">{t:g}</text>'
         for t in _ticks(lo, hi, 4)
     )
+    ticks = xticks if xticks is not None else [(t, f"{t / 1000:g}k") for t in _ticks(0, x_max, 4)]
     out.extend(
-        f'<text x="{X(t):.1f}" y="{y1 + 16}" text-anchor="middle" fill="var(--viz-ink2)">{t / 1000:g}k</text>'
-        for t in _ticks(0, x_max, 4)
+        f'<text x="{X(t):.1f}" y="{y1 + 16}" text-anchor="middle" fill="var(--viz-ink2)">{html.escape(lab)}</text>'
+        for t, lab in ticks
     )
     out.append(
         f'<line x1="{x0}" x2="{x1}" y1="{y1}" y2="{y1}" stroke="var(--viz-faint)"/>'
@@ -1005,6 +1010,11 @@ def svg_line_panel(
     out.extend(
         f'<line x1="{x0}" x2="{x1}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" stroke="{col}" stroke-width="1.2"/>'
         for v, _, col in hlines or []
+    )
+    vl = sorted(vlines or [], key=lambda t: t[0])
+    out.extend(
+        f'<line x1="{X(v):.1f}" x2="{X(v):.1f}" y1="{y0}" y2="{y1}" stroke="{col}" stroke-width="1.2"/>'
+        for v, _, col in vl
     )
     ends: list[tuple[float, str]] = []
     paths: list[list[tuple[float, float]]] = []
@@ -1033,6 +1043,22 @@ def svg_line_panel(
         tx, ty = _clear_spot(paths, width=6.2 * len(lab), y_line=Y(v), x0=x0, x1=x1)
         out.append(
             f'<text x="{tx:.1f}" y="{ty:.1f}" fill="var(--viz-ink2)" paint-order="stroke" '
+            f'stroke="var(--viz-surface)" stroke-width="3" stroke-linejoin="round">'
+            f"{html.escape(lab)}</text>"
+        )
+    rows: list[list[tuple[float, float]]] = []  # label extents (left, right) per row
+    for v, lab, _ in vl:
+        wid = 6.2 * len(lab)
+        tx = X(v) + 3 if X(v) + 3 + wid <= x1 else X(v) - 3 - wid
+        row = next(
+            (i for i, r in enumerate(rows) if all(tx > b + 4 or tx + wid < a - 4 for a, b in r)),
+            len(rows),
+        )
+        if row == len(rows):
+            rows.append([])
+        rows[row].append((tx, tx + wid))
+        out.append(
+            f'<text x="{tx:.1f}" y="{y0 + 10 + 12 * row:.1f}" fill="var(--viz-ink2)" paint-order="stroke" '
             f'stroke="var(--viz-surface)" stroke-width="3" stroke-linejoin="round">'
             f"{html.escape(lab)}</text>"
         )

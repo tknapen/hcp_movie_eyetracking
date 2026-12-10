@@ -59,11 +59,20 @@ def fold_dir(tag: str, fold: int) -> Path:
     return rg.out_of(tag, rg.TUNE_SEED, fold)
 
 
+def _tsv(f: Path) -> pl.DataFrame | None:
+    """A TSV a running trainer is writing: None while it is missing, empty or half-written."""
+    try:
+        return pl.read_csv(f, separator="\t")
+    except (FileNotFoundError, pl.exceptions.NoDataError, pl.exceptions.ComputeError):
+        return None
+
+
 def val_curve(tag: str, fold: int, e: str) -> pl.DataFrame | None:
     f = fold_dir(tag, fold) / "val_curve.json"
-    if not f.is_file():
+    try:
+        c = pl.DataFrame(json.loads(f.read_text()))
+    except (FileNotFoundError, json.JSONDecodeError):
         return None
-    c = pl.DataFrame(json.loads(f.read_text()))
     if f"r_own_{e}" not in c.columns:
         return None
     return c.select(
@@ -77,10 +86,8 @@ def loss_curve(tag: str, fold: int) -> pl.DataFrame | None:
     """Mean training loss per 500 steps: from loss_window (the new trainer) or, for the
     incumbent's older logs, from the per-epoch running means (plot_gm_loss.windowed)."""
     d = fold_dir(tag, fold)
-    if not (d / "loss.tsv").is_file():
-        return None
-    loss = pl.read_csv(d / "loss.tsv", separator="\t")
-    if loss.height < 2:
+    loss = _tsv(d / "loss.tsv")
+    if loss is None or loss.height < 2:
         return None
     if "loss_window" in loss.columns:
         w = loss.with_columns(((pl.col("step") - 1) // WINDOW * WINDOW + WINDOW).alias("win"))
@@ -189,41 +196,101 @@ def status_html() -> str:
     )
 
 
-def range_html(e: str) -> str:
+def _range_data(e: str) -> dict[str, Any] | None:
     f = rg.out_of(f"rg_1b_range_{e}", 0, 0) / "lr_range.tsv"
-    if not f.is_file():
-        return ""
-    t = pl.read_csv(f, separator="\t")
+    t = _tsv(f)
+    if t is None or t.height < 10:
+        return None
     lr, loss = t["lr"].to_numpy(), t["batch_loss"].to_numpy()
-    sm = rules.smooth_loss(loss)
     l_star, p_hi = rules.peak_from_range(lr, loss)
-    lo, hi = float(np.nanpercentile(sm, 1)), float(np.nanpercentile(sm, 99))
-    svg = svg_line_panel(
-        [
-            {
-                "x": t["step"].to_list(),
-                "y": loss.tolist(),
-                "color": MUTED,
-                "width": 1,
-                "opacity": 0.5,
-                "label": "batch loss",
-            },
-            {
-                "x": t["step"].to_list(),
-                "y": sm.tolist(),
-                "color": INK,
-                "width": 2,
-                "label": "smoothed",
-            },
-        ],
-        x_max=float(t["step"].max()),
-        y_range=(lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo)),
-        ylabel="training loss",
-        xlabel="step (lr rises ×10 every 1,000 steps: 1e-6 → 1e-3)",
-        aria=f"lr range test on the {e} runs",
+    return {
+        "step": t["step"].to_numpy(),
+        "lr": lr,
+        "smooth": rules.smooth_loss(loss),
+        "l_star": l_star,
+        "p_hi": p_hi,
+    }
+
+
+def _e(v: float) -> str:
+    """A learning rate as 1.6e-5 / 6e-5 (no exponent padding, no trailing .0)."""
+    m, x = f"{v:.1e}".split("e")
+    return f"{m.removesuffix('.0')}e{int(x)}"
+
+
+RANGE_MARKS = (1e-6, 3e-6, 1e-5, 3e-5, 6e-5, 1e-4, 1.2e-4, 3e-4, 1e-3)
+
+
+def range_html() -> str:
+    """Step 1b: both encodings' lr range tests side by side, on one y scale, with the
+    learning rates that matter marked."""
+    data = {e: d for e in rg.ENCS if (d := _range_data(e)) is not None}
+    if not data:
+        return ""
+    lo = min(float(np.nanmin(d["smooth"])) for d in data.values())
+    hi = max(float(np.nanmax(d["smooth"])) for d in data.values())
+    pad = 0.05 * (hi - lo)
+    panels = []
+    for e, d in data.items():
+        llr = np.log10(d["lr"])
+
+        def at(v: float, llr: np.ndarray = llr, d: dict[str, Any] = d) -> float:
+            return float(np.interp(np.log10(v), llr, d["step"]))
+
+        decades = [
+            v for v in (1e-6, 1e-5, 1e-4, 1e-3) if d["lr"][0] * 0.99 <= v <= d["lr"][-1] * 1.01
+        ]
+        svg = svg_line_panel(
+            [
+                {
+                    "x": d["step"].tolist(),
+                    "y": d["smooth"].tolist(),
+                    "color": INK,
+                    "width": 2,
+                    "label": "smoothed loss",
+                }
+            ],
+            x_max=float(d["step"].max()),
+            y_range=(lo - pad, hi + pad),
+            ylabel=f"training loss ({e} runs)",
+            xlabel="learning rate (log scale)",
+            xticks=[(at(v), _e(v)) for v in decades],
+            vlines=[
+                (at(d["l_star"]), f"L* {_e(d['l_star'])}", MUTED),
+                (at(rg.P_LO), f"incumbent {_e(rg.P_LO)}", MUTED),
+                (at(d["p_hi"]), f"high peak {_e(d['p_hi'])}", INK),
+            ],
+            aria=f"lr range test on the {e} runs",
+        )
+        sm = d["smooth"]
+        tab = (
+            "<details><summary>Values</summary><table><tr><th>lr</th><th>smoothed loss</th></tr>"
+            + "".join(
+                f"<tr><td>{_e(v)}</td><td>{float(np.interp(np.log10(v), llr, sm)):.3f}</td></tr>"
+                for v in RANGE_MARKS
+            )
+            + "</table></details>"
+        )
+        floor, ceil = rules.P_HI_BOUNDS
+        side = "below the floor" if d["l_star"] / 10 < floor else "above the ceiling"
+        sub = f"Lowest smoothed loss at L* = {_e(d['l_star'])}; " + (
+            f"L*/10 is {side}, so the high peak is clipped to {_e(d['p_hi'])}."
+            if not floor <= d["l_star"] / 10 <= ceil
+            else f"high peak L*/10 = {_e(d['p_hi'])}."
+        )
+        panels.append(gl.figure(f"{e}: lr range test", sub, svg, tab))
+    intro = (
+        "<p>Fold 0, one run of 3,000 steps per encoding, from the incumbent's starting weights; the "
+        "learning rate rises ×10 every 1,000 steps from 1e-6 to 1e-3 (the hover shows the step). "
+        "The line is the batch loss smoothed as the rule uses it (bias-corrected EMA, β 0.98). The "
+        "rule ignores the first 300 steps, takes L* at the lowest smoothed loss and sets the high "
+        "peak to L*/10, clipped to 1.2e-4–3e-4; step 2a then compares it with the incumbent's 6e-5.</p>"
     )
-    sub = f"Smoothed loss lowest at lr {l_star:.2g}; the high peak is clip(L*/10) = {p_hi:.2g}. Fold 0, {e} runs."
-    return gl.figure(f"{e}: lr range test (step 1b)", sub, svg)
+    return (
+        "<h2>Step 1b: learning-rate range test</h2>"
+        + intro
+        + f'<div class="vz-row">{"".join(panels)}</div>'
+    )
 
 
 def family_tags(e: str, phi: str | None) -> list[tuple[str, str]]:
@@ -395,8 +462,9 @@ def page() -> str:
         "<h2>Decisions</h2>",
         decisions_html(),
     ]
+    parts.append(range_html())
     for e in rg.ENCS:
-        parts += [f"<h2>{e} pipeline</h2>", range_html(e), pipeline_html(e)]
+        parts += [f"<h2>{e} pipeline</h2>", pipeline_html(e)]
     parts += [
         "<h2>Units of work</h2>",
         status_html(),
