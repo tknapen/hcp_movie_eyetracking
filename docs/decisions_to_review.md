@@ -95,7 +95,23 @@ details are in `docs/preproc7t.md`. I took these decisions overnight on my own:
   the frozen folds, so old and new results pair subject by subject.
 - **Pretrained baseline:** re-predicted on the new boxes (`pretrained_mcsdc`).
 
-**Results:** pending; see `docs/preproc7t.md` § Results.
+**Results (2026-12-10, seed 0; details in `docs/preproc7t.md` § Results):**
+- All 725 runs are preprocessed; every run has a box. Topup cuts the AP-PA SBRef mismatch from
+  0.95 to 0.29 mm (median, 99 % of sessions better). Motion is small (FD median 0.15 mm).
+- Stage 2b's recipe on the new boxes, paired with the raw-box model on the same 191 runs:
+  **all +0.022 (59/76 subjects better, p 1e-6); PA +0.032 (54/70, p 6e-7); AP +0.004 (n.s.)**.
+- Against the median null: **+0.030 at p = 0.057** (raw: +0.001, p 0.51); the rule needs
+  p < 0.05. PA is still below the null (−0.032, raw −0.059). The gap to production narrows
+  (all −0.022, p 0.074; raw −0.029, p 0.001).
+- Reading: realignment + topup recover about half of PA's deficit. The rest matches the
+  cohort-wide eye-signal loss in PA (eye/brain intensity 0.71 vs 1.03 in AP), which topup
+  cannot undo. This revises ★★23: the boxes did limit PA, through missing preprocessing.
+- My calls overnight: the new boxes are the box set from now on (your "adopt it"). Zero-filled
+  eye voxels at the slab edge (median 0.3 % of AP voxel-volumes) are left to deepMReye's
+  missing-value handling. **Seed 1 on the new boxes is queued** after the per-encoding check,
+  to settle the p = 0.057.
+- Per-encoding check on the new boxes (your "Yes", 2026-12-09, with an AP-only model added):
+  running, results about 07:30; this reopens ★★25.
 
 ## ★★25. Stage 2d: per-encoding training does not pay off; the per-encoding question is closed (2026-12-07)
 Fold 0, inner split, 12 PA subjects. The rule fixed in advance needed at least +0.03 on PA with

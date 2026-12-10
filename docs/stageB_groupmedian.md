@@ -820,3 +820,25 @@ What this shows:
   clearly on AP (+0.08).
 - On PA it falls short of the null. The cause is the eyeball signal in PA, which is noisier for
   subjects whose field compresses the eyes. Neither training nor box placement can fix that.
+
+### Stage 2b on the realigned + topup boxes (seed 0; 2026-12-10)
+
+Every result above was obtained on boxes cut from the raw EPIs (decisions_to_review ★★26). The
+same recipe (R, lr 6e-5, frozen folds) on boxes cut after mcflirt + topup
+(`stageB_all_mcsdc`, `gm_cv_mcsdc`; pipeline and full tables in `docs/preproc7t.md`), paired
+on the 191 runs both box sets score:
+
+| r with own gaze, median | raw boxes | realigned + topup | paired Δ | subjects better |
+|---|---|---|---|---|
+| all (76) | 0.695 | 0.720 | +0.022 (p 1e-6) | 59 |
+| AP (61) | 0.779 | 0.781 | +0.004 (p 0.08) | 33 |
+| PA (70) | 0.641 | 0.672 | +0.032 (p 6e-7) | 54 |
+
+Gain over the median null: all +0.030 (p 0.057; raw +0.001), AP +0.082, PA −0.032 (raw −0.059).
+
+- The last sentence of the previous section was wrong in one respect: **preprocessing** could fix
+  part of PA, about half of its deficit against the null. The remainder matches the PA eye-signal
+  loss that topup cannot undo.
+- The rule against the null (p < 0.05) is missed narrowly; seed 1 on the new boxes is queued.
+- The per-encoding check is being repeated on the new boxes (`stage2d_mcsdc`, with an AP-only
+  arm added); its result will be added here.

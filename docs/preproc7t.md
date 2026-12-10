@@ -143,4 +143,88 @@ The first 32 CV boxes were cut by the stock path, the rest by the chunked one.
 
 ## Results
 
-(filled in as the run completes)
+### Preprocessing (2026-12-09/10, all 725 runs)
+
+All 725 movie runs (374 sessions) went through and every run has a box; the final runs
+(chain d) had no failed job, in the CV pass or the non-CV pass. The CV's 650 runs took
+16:28 -> 22:52 on 70 cores with chunked extraction; the other 75 were done at 00:37. Tables: `data/generated/preproc7t/qc_{runs,sessions}.tsv`,
+dashboard `results/dashboard/dash_preproc7t.html` (with every deepMReye report).
+
+| | AP (363 runs) | PA (362 runs) |
+|---|---|---|
+| FD, median of run means (mm) | 0.16 | 0.14 |
+| FD, 95th percentile of run means (mm) | 0.36 | 0.29 |
+| runs with a peak translation > 3 mm | 19 | 12 |
+| eye / superior-brain intensity, median run mean | 1.03 | 0.71 |
+
+Topup, on the 351 sessions with both an AP and a PA run (the other 23 have only one encoding):
+
+| AP vs PA SBRef | rigid only | topup-corrected |
+|---|---|---|
+| residual displacement, median (mm) | 0.95 | 0.29 |
+| residual displacement, 90th percentile (mm) | 1.85 | 0.44 |
+| head correlation, median | 0.60 | 0.73 |
+
+The residual fell in 99.1 % of sessions and the head correlation rose in 98.9 %. The eye-surround
+correlation barely moves (0.23 -> 0.25, up in 51 %), as expected: PA loses eye signal (the
+intensity ratio above), and topup cannot restore dephased signal. This replicates the pilot
+on the whole cohort and is the physical side of the PA deficit (decisions_to_review ★★23).
+
+regqa placement on the new boxes (arm `mcsdc`): AP 326/326 CV boxes placed, PA 308/324
+(95 %); 0 degenerate. That is level with the re-registered raw boxes (AP 99.7 %, PA 94.5 %).
+
+**Zero-filled eye voxels.** `resample_series.py` fills samples outside the acquired slab with 0,
+as applywarp does. Where motion or the topup warp moves an eye voxel past the inferior edge of
+the slab, that voxel is 0 in some volumes. The raw boxes never had this, because deepMReye
+moves the whole series with one transform. Median share of in-mask voxels affected: AP 1.6 %,
+PA 0.6 %; median share of all in-mask voxel-volumes that are zero: AP 0.29 %, PA 0.11 %; worst
+run 5.5 %. It tracks motion (Spearman 0.41 with the peak translation). deepMReye's
+normalisation treats zeros as missing (NaN, then 0 after the z-score), which is the right
+handling for samples that were never acquired; so it is left as is.
+
+### deepMReye on the new boxes (stage 2b's recipe, seed 0; 2026-12-10)
+
+R at lr 6e-5, the 5 frozen folds, scored on the outer test runs (GOOD pool, movie-content TRs,
+per subject the Fisher mean over runs). `compare_gm_boxsets.py` pairs the raw-box model
+(`gm_cv:A_all_R_lr6e-5`) with its twin on the new boxes, on the 191 runs that both box sets
+score (76 subjects). Table: `data/generated/gm_cv_mcsdc/scores/boxset_compare.tsv`; dashboards
+`dash_gm_cv_mcsdc.html` (scores) and `dash_gm_loss.html` (loss curves).
+
+| r with own gaze, median | raw boxes | realigned + topup | paired Δ [95 % CI] | p | subjects better |
+|---|---|---|---|---|---|
+| all (76) | 0.695 | 0.720 | +0.022 [+0.016, +0.029] | 1e-6 | 59 |
+| AP (61) | 0.779 | 0.781 | +0.004 [−0.004, +0.017] | 0.08 | 33 |
+| PA (70) | 0.641 | 0.672 | +0.032 [+0.017, +0.046] | 6e-7 | 54 |
+
+| gain over the median-as-prediction null | raw boxes | realigned + topup |
+|---|---|---|
+| all | +0.001 (p 0.51) | **+0.030 (p 0.057)** |
+| AP | +0.080 (p 2e-6) | +0.082 (p 8e-9) |
+| PA | −0.059 (p 2e-8) | −0.032 (p 0.002) |
+
+| vs production (fair subjects) | raw boxes | realigned + topup |
+|---|---|---|
+| all (28) | −0.029 (p 0.001) | −0.022 (p 0.074) |
+| AP (24) | −0.025 (p 0.014) | −0.018 (p 0.25) |
+| PA (25) | −0.046 (p 0.0004) | −0.021 (p 0.03) |
+
+* **The gain is PA's.** Realignment + topup lift PA by +0.032 and leave AP where it was. It halves
+  PA's deficit against the null (−0.059 -> −0.032) but does not close it. That fits the QC:
+  topup restores geometry, not the dephased eye signal.
+* **Against the null the model now just misses the pre-registered bar** (p < 0.05): +0.030 at
+  p = 0.057, where the raw boxes gave +0.001. Seed 1 on the new boxes is queued to settle it.
+* **Fold 0's inner split shows the same picture from the start.** R's starting point (the
+  pretrained weights with the y flip) scores 0.564 on the new boxes vs 0.439 on the raw ones
+  (PA 0.407 vs 0.266), and its best checkpoint 0.710 vs 0.678.
+* **The training loss** ends slightly lower on the new boxes (mean loss over the last 2k steps, over the
+  5 folds 2.383 vs 2.409); the curves have the same shape.
+* **The `pretrained` baseline is uninformative here.** It runs the stock weights without the y
+  flip, so its vertical prediction has the wrong sign (r 0.135 -> 0.139, n.s.).
+
+Two incidents on the way, both fixed:
+* Fold 4 failed to start at 03:13 after 4 h of training (`pixi`: getcwd ENOENT, most likely an
+  NFS remount under the pipeline's working directory). `train_one` now re-enters the project by
+  its absolute path; resumed at 03:17, folds 0-3 skipped by fingerprint.
+* Scoring stopped on subject 192439 (fold −1 = never held out in the frozen folds): their MOVIE3_PA
+  run passes placement only on the new boxes. They train in every fold; `build_gm_cv.py` and
+  `score_gm_cv.py` now drop fold −1 rows from the test runs.
