@@ -1103,17 +1103,43 @@ def run_train(u: dict[str, Any], worker: str, gpu: str | None, idle_only: bool) 
 
 
 def run_decide(u: dict[str, Any], worker: str) -> str:
+    """Run a decider in a fresh process, so it is always the code on disk (a fix to a
+    decider needs no worker restart), then rebuild the report."""
     LOGS.mkdir(parents=True, exist_ok=True)
-    with (LOGS / f"{u['id']}.log").open("a") as fh, contextlib.redirect_stdout(fh):
-        print(f"\n=== {time.strftime('%F %T')} {worker}")
-        try:
-            DECIDERS[u["decider"]](u)
-        except Exception:
-            traceback.print_exc(file=fh)
-            mark(u, "failed", {"attempts": attempts(u) + 1, "at": time.strftime("%F %T")})
-            return "failed"
+    log = LOGS / f"{u['id']}.log"
+    with log.open("a") as fh:
+        fh.write(f"\n=== {time.strftime('%F %T')} {worker}\n")
+        fh.flush()
+        rc = subprocess.run(
+            [sys.executable, str(PROJ / "scripts" / "gm_regime.py"), "decide", "--unit", u["id"]],
+            stdout=fh,
+            stderr=subprocess.STDOUT,
+            cwd=PROJ,
+            check=False,
+        ).returncode
+    if rc != 0:
+        mark(u, "failed", {"attempts": attempts(u) + 1, "rc": rc, "at": time.strftime("%F %T")})
+        return "failed"
     mark(u, "done", {"worker": worker, "at": time.strftime("%F %T")})
+    with log.open("a") as fh:
+        subprocess.run(
+            [sys.executable, str(PROJ / "scripts" / "dash_gm_regime.py")],
+            stdout=fh,
+            stderr=subprocess.STDOUT,
+            cwd=PROJ,
+            check=False,
+        )
     return "done"
+
+
+def decide(uid: str) -> int:
+    u = json.loads((ROOT / "units" / f"{uid}.json").read_text())
+    try:
+        DECIDERS[u["decider"]](u)
+    except Exception:
+        traceback.print_exc()
+        return 1
+    return 0
 
 
 def worker(name: str, gpu: str | None, idle_only: bool, slurm: bool, until: datetime) -> int:
@@ -1186,6 +1212,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("plan", help="write step 1's units (idempotent)")
     sub.add_parser("status")
+    dc = sub.add_parser("decide", help="run one decide unit (workers call this)")
+    dc.add_argument("--unit", required=True)
     w = sub.add_parser("worker")
     w.add_argument("--name", required=True)
     w.add_argument("--gpu", default=None, help="GPU UUID (local); Slurm sets its own")
@@ -1199,6 +1227,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "status":
         return status()
+    if args.cmd == "decide":
+        return decide(args.unit)
     gpu = args.gpu or (os.environ.get("CUDA_VISIBLE_DEVICES") if args.slurm else None)
     if not gpu:
         raise SystemExit("a worker needs --gpu (or --slurm with CUDA_VISIBLE_DEVICES set)")

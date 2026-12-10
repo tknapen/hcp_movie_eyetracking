@@ -206,3 +206,15 @@ def test_step4_units(root, tta):
         t = byid["4_AP_tta_s1_f2"]
         assert t["after"] == ["4_AP_s1_f2"]
         assert t["tag"] == "rg_final_AP"
+
+
+def test_decide_runs_the_named_decider(root, monkeypatch):
+    seen = []
+    monkeypatch.setitem(rg.DECIDERS, "ok", seen.append)
+    monkeypatch.setitem(rg.DECIDERS, "boom", lambda u: 1 / 0)
+    rg.write_units(
+        [rg.decide_unit("d_ok", "1", "ok", []), rg.decide_unit("d_boom", "1", "boom", [])]
+    )
+    assert rg.decide("d_ok") == 0
+    assert seen[0]["id"] == "d_ok"
+    assert rg.decide("d_boom") == 1
