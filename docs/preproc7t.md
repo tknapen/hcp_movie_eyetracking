@@ -212,7 +212,13 @@ score (76 subjects). Table: `data/generated/gm_cv_mcsdc/scores/boxset_compare.ts
   PA's deficit against the null (−0.059 -> −0.032) but does not close it. That fits the QC:
   topup restores geometry, not the dephased eye signal.
 * **Against the null the model now just misses the pre-registered bar** (p < 0.05): +0.030 at
-  p = 0.057, where the raw boxes gave +0.001. Seed 1 on the new boxes is queued to settle it.
+  p = 0.057, where the raw boxes gave +0.001. Seed 1 on the new boxes is running to settle it
+  (started 2026-12-10 07:31).
+* **Per-encoding models (stage 2d rerun, fold 0) still miss the pre-registered +0.03 over the
+  pooled model.** The PA fine-tune gains +0.020 (12/12 subjects). Each encoding now gains about
+  0.02-0.03 from a model of its own: the PA fine-tune beats its all-runs control by +0.034 (12/12),
+  and AP-only beats pooled on AP by +0.029 (6/7). Models trained on one encoding still fail on the
+  other although the geometry now matches. Details: `stageB_groupmedian.md`.
 * **Fold 0's inner split shows the same picture from the start.** R's starting point (the
   pretrained weights with the y flip) scores 0.564 on the new boxes vs 0.439 on the raw ones
   (PA 0.407 vs 0.266), and its best checkpoint 0.710 vs 0.678.

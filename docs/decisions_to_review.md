@@ -108,14 +108,27 @@ details are in `docs/preproc7t.md`. I took these decisions overnight on my own:
   cannot undo. This revises ★★23: the boxes did limit PA, through missing preprocessing.
 - My calls overnight: the new boxes are the box set from now on (your "adopt it"). Zero-filled
   eye voxels at the slab edge (median 0.3 % of AP voxel-volumes) are left to deepMReye's
-  missing-value handling. **Seed 1 on the new boxes is queued** after the per-encoding check,
-  to settle the p = 0.057.
+  missing-value handling. **Seed 1 on the new boxes is running** (started 07:31, done about
+  13:30), to settle the p = 0.057.
 - Per-encoding check on the new boxes (your "Yes", 2026-12-09, with an AP-only model added):
-  running, results about 07:30; this reopens ★★25.
+  it **fails the rule again, but by less**; see ★★25.
 
-## ★★25. Stage 2d: per-encoding training does not pay off; the per-encoding question is closed (2026-12-07)
-Fold 0, inner split, 12 PA subjects. The rule fixed in advance needed at least +0.03 on PA with
-at least 9 of 12 subjects better. No arm reached it:
+## ★★25. Stage 2d: per-encoding training misses the bar, on both box sets (2026-12-07; new boxes 2026-12-10)
+**Update 2026-12-10, on the realigned + topup boxes (★★26).** The rule fails again: fine-tuning
+on PA gains +0.020 over the pooled model (12/12 subjects), short of +0.03. But specialising now
+matters more:
+- the PA fine-tune beats its all-runs control by **+0.034 in 12 of 12** subjects (raw boxes:
+  +0.013);
+- a new AP-only model beats the pooled model on AP by **+0.029 in 6 of 7**;
+- more pooled training adds nothing (−0.003 on PA).
+
+AP and PA models still fail on each other's runs (0.45 and 0.37), although topup now matches
+their geometry. **Reflect:** test a two-model decoder (pooled, then a 6k-step fine-tune per
+encoding) on 5 folds, about 4 GPU-hours after seed 1? It would be an exploratory follow-up, not
+the pre-registered test. Details are in `stageB_groupmedian.md`.
+
+**The raw-box result (2026-12-07).** Fold 0, inner split, 12 PA subjects. The rule fixed in
+advance needed at least +0.03 on PA with at least 9 of 12 subjects better. No arm reached it:
 - PA-only training: +0.005.
 - Fine-tuning on PA: +0.019 (10/12). It costs AP 0.06.
 - The all-runs control: +0.009.

@@ -39,7 +39,26 @@ NAMES = {
     "A_all_R_PAft": "d2 a3 + 6k steps on PA runs",
     "A_all_R_ALLft": "d3 a3 + 6k steps on all runs",
 }
-FINETUNES = {"A_all_R_PAft", "A_all_R_ALLft"}  # start from a3's best checkpoint (step 18k)
+# stage 2d repeated on the realigned + topup boxes (stageB_gm_pipeline.sh stage2d_mcsdc)
+NAMES_MCSDC = {
+    "A_all_R_lr6e-5_mcsdc": "2b R, lr 6e-5, new boxes",
+    "A_all_R_PAonly_mcsdc": "d1 PA runs only",
+    "A_all_R_PAft_mcsdc": "d2 2b + 6k steps on PA runs",
+    "A_all_R_ALLft_mcsdc": "d3 2b + 6k steps on all runs",
+    "A_all_R_APonly_mcsdc": "d4 AP runs only",
+}
+# fine-tunes start from their parent's best checkpoint and are drawn from that step on
+FINETUNES = {
+    "A_all_R_PAft": "A_all_R_lr6e-5",
+    "A_all_R_ALLft": "A_all_R_lr6e-5",
+    "A_all_R_PAft_mcsdc": "A_all_R_lr6e-5_mcsdc",
+    "A_all_R_ALLft_mcsdc": "A_all_R_lr6e-5_mcsdc",
+}
+
+
+def best_step(model: str, seed: int, fold: int) -> int:
+    run = json.loads((ROOT / model / f"seed{seed}" / f"fold{fold}" / "run.json").read_text())
+    return int(run.get("best_step") or 0)
 
 
 def windowed(loss: pl.DataFrame, epoch_steps: int, window: int = WINDOW) -> pl.DataFrame:
@@ -74,7 +93,7 @@ def load_fit(model: str, seed: int, fold: int) -> dict | None:
         if (d / "val_curve.json").is_file()
         else None
     )
-    offset = 18000 if model in FINETUNES else 0
+    offset = best_step(FINETUNES[model], seed, fold) if model in FINETUNES else 0
     return {
         "model": model,
         "seed": seed,
@@ -181,89 +200,123 @@ def panel(
     return "".join(out)
 
 
+def arm_block(
+    by: dict, ref_model: str, ref_short: str, names: dict[str, str], head: str, text: str
+) -> tuple[str, str, list[str]] | None:
+    """One row per arm of ``names`` (fold 0, seed 0): training loss and inner-validation r,
+    each against ``ref_model``. The dashed line is the encoding the arm trains on (PA if all)."""
+    ref = by.get((ref_model, 0, 0))
+    arms = [m for m in names if (m, 0, 0) in by and m != ref_model]
+    if ref is None or not arms:
+        return None
+    x_max = max(int(by[(m, 0, 0)]["loss"]["step"].max()) for m in (ref_model, *arms))
+    x_max = int(np.ceil(x_max / 2000) * 2000)
+    null = float(ref["val"]["r_null"][0]) if ref["val"] is not None else None
+    loss_panels: list[str] = []
+    val_panels: list[str] = []
+    for m in arms:
+        f = by[(m, 0, 0)]
+        enc = f" (loss on {f['train_encoding']} runs)" if f["train_encoding"] else ""
+        lines = [
+            {
+                "x": ref["loss"]["step"],
+                "y": ref["loss"]["loss"],
+                "color": GREY,
+                "width": 1.5,
+                "label": names[ref_model],
+                "end_label": ref_short,
+            },
+            {
+                "x": f["loss"]["step"],
+                "y": f["loss"]["loss"],
+                "color": CAR,
+                "width": 2,
+                "label": names[m] + enc,
+                "end_label": names[m].split()[0],
+            },
+        ]
+        loss_panels.append(panel(lines, title=names[m] + enc, ylabel="training loss", x_max=x_max))
+        if f["val"] is not None:
+            dash = f["train_encoding"] or "PA"
+            vs = [
+                {
+                    "x": ref["val"]["step"],
+                    "y": ref["val"]["r_own"],
+                    "color": GREY,
+                    "width": 1.5,
+                    "label": f"{ref_short}, all inner-val runs",
+                    "end_label": ref_short,
+                },
+                {
+                    "x": f["val"]["step"],
+                    "y": f["val"]["r_own"],
+                    "color": CAR,
+                    "width": 2,
+                    "label": names[m] + ", all runs",
+                    "end_label": "all",
+                },
+                {
+                    "x": f["val"]["step"],
+                    "y": f["val"][f"r_own_{dash}"],
+                    "color": CAR,
+                    "width": 1.5,
+                    "dash": True,
+                    "label": names[m] + f", {dash} runs",
+                    "end_label": dash,
+                },
+            ]
+            val_panels.append(
+                panel(
+                    vs,
+                    title=names[m],
+                    ylabel="inner-val r vs own gaze",
+                    x_max=x_max,
+                    y_range=(0.1, 0.8),
+                    hlines=[(null, "null")] if null else None,
+                )
+            )
+    return (
+        head,
+        text,
+        [p for pair in zip(loss_panels, val_panels, strict=False) for p in pair]
+        + loss_panels[len(val_panels) :],
+    )
+
+
 def sections(fits: list[dict]) -> list[tuple[str, str, list[str]]]:
     """(heading, explanation, [svg panels]) for the dashboard and the report."""
     by = {(f["model"], f["seed"], f["fold"]): f for f in fits}
     out: list[tuple[str, str, list[str]]] = []
     ref = by.get(("A_all_R_lr6e-5", 0, 0))
-    arms = [m for m in NAMES if (m, 0, 0) in by and m != "A_all_R_lr6e-5"]
-    if ref is not None:
-        null = float(ref["val"]["r_null"][0]) if ref["val"] is not None else None
-        loss_panels: list[str] = []
-        val_panels: list[str] = []
-        for m in arms:
-            f = by[(m, 0, 0)]
-            enc = f" (loss on {f['train_encoding']} runs)" if f["train_encoding"] else ""
-            lines = [
-                {
-                    "x": ref["loss"]["step"],
-                    "y": ref["loss"]["loss"],
-                    "color": GREY,
-                    "width": 1.5,
-                    "label": NAMES["A_all_R_lr6e-5"],
-                    "end_label": "a3",
-                },
-                {
-                    "x": f["loss"]["step"],
-                    "y": f["loss"]["loss"],
-                    "color": CAR,
-                    "width": 2,
-                    "label": NAMES[m] + enc,
-                    "end_label": NAMES[m].split()[0],
-                },
-            ]
-            loss_panels.append(
-                panel(lines, title=NAMES[m] + enc, ylabel="training loss", x_max=24000)
-            )
-            if f["val"] is not None:
-                vs = [
-                    {
-                        "x": ref["val"]["step"],
-                        "y": ref["val"]["r_own"],
-                        "color": GREY,
-                        "width": 1.5,
-                        "label": "a3, all inner-val runs",
-                        "end_label": "a3",
-                    },
-                    {
-                        "x": f["val"]["step"],
-                        "y": f["val"]["r_own"],
-                        "color": CAR,
-                        "width": 2,
-                        "label": NAMES[m] + ", all runs",
-                        "end_label": "all",
-                    },
-                    {
-                        "x": f["val"]["step"],
-                        "y": f["val"]["r_own_PA"],
-                        "color": CAR,
-                        "width": 1.5,
-                        "dash": True,
-                        "label": NAMES[m] + ", PA runs",
-                        "end_label": "PA",
-                    },
-                ]
-                val_panels.append(
-                    panel(
-                        vs,
-                        title=NAMES[m],
-                        ylabel="inner-val r vs own gaze",
-                        x_max=24000,
-                        y_range=(0.1, 0.8),
-                        hlines=[(null, "null")] if null else None,
-                    )
-                )
-        out.append(
-            (
-                "Fold 0, inner split: stage 2a and 2d arms against a3",
-                "Each row is one arm. Left: training loss per 500 steps (red) against a3, the 2a "
-                "winner (grey). d2 and d3 start from a3's best checkpoint at step 18k and are drawn "
-                "from there. Right: the inner-validation r of the same fit (solid: all runs, dashed: PA runs; dashed black: "
-                "the inner median null, all runs).",
-                [p for pair in zip(loss_panels, val_panels, strict=False) for p in pair]
-                + loss_panels[len(val_panels) :],
-            )
-        )
+    block = arm_block(
+        by,
+        "A_all_R_lr6e-5",
+        "a3",
+        NAMES,
+        "Fold 0, inner split: stage 2a and 2d arms against a3",
+        "Each row is one arm. Left: training loss per 500 steps (red) against a3, the 2a "
+        "winner (grey). d2 and d3 start from a3's best checkpoint at step 18k and are drawn "
+        "from there. Right: the inner-validation r of the same fit (solid: all runs, dashed: PA runs; dashed black: "
+        "the inner median null, all runs).",
+    )
+    if block is not None:
+        out.append(block)
+    mc_ref = by.get(("A_all_R_lr6e-5_mcsdc", 0, 0))
+    block = arm_block(
+        by,
+        "A_all_R_lr6e-5_mcsdc",
+        "2b",
+        NAMES_MCSDC,
+        "Fold 0, inner split, realigned + topup boxes: stage 2d arms against 2b's fold-0 model",
+        "The per-encoding check repeated on the new boxes, with an AP-only arm (d4). Left: "
+        "training loss per 500 steps (red) against 2b's fold-0 fit on the new boxes (grey). "
+        f"d2 and d3 start from its best checkpoint at step "
+        f"{(mc_ref['best_step'] if mc_ref else 0) // 1000}k and are drawn from there. Right: "
+        "the inner-validation r of the same fit (solid: all runs, dashed: the runs the arm "
+        "trains on, PA for d1-d3 and AP for d4; dashed black: the inner median null, all runs).",
+    )
+    if block is not None:
+        out.append(block)
     cv = [f for f in fits if f["model"] == "A_all_R_lr6e-5"]
     if cv:
         lines, vs = [], []

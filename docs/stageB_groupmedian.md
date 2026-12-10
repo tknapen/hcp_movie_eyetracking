@@ -839,6 +839,49 @@ Gain over the median null: all +0.030 (p 0.057; raw +0.001), AP +0.082, PA −0.
 - The last sentence of the previous section was wrong in one respect: **preprocessing** could fix
   part of PA, about half of its deficit against the null. The remainder matches the PA eye-signal
   loss that topup cannot undo.
-- The rule against the null (p < 0.05) is missed narrowly; seed 1 on the new boxes is queued.
-- The per-encoding check is being repeated on the new boxes (`stage2d_mcsdc`, with an AP-only
-  arm added); its result will be added here.
+- The rule against the null (p < 0.05) is missed narrowly; seed 1 on the new boxes is running
+  (started 2026-12-10 07:31).
+
+### Stage 2d on the realigned + topup boxes (fold 0, inner split, seed 0; 2026-12-10)
+
+The three arms of stage 2d, run against 2b's fold-0 model on the new boxes
+(`A_all_R_lr6e-5_mcsdc`), plus an AP-only arm d4, so that each encoding gets a model of its own.
+Sources: `stageB_gm_pipeline.sh stage2d_mcsdc`;
+`data/generated/gm_cv_mcsdc/scores/stage2d_seed0_fold0_*.tsv`; curves in `dash_gm_loss.html`.
+
+- **The split:** the inner validation has 12 PA subjects and 7 AP subjects. That is one AP subject
+  fewer than on the raw boxes, because the placement gate passes different runs.
+- **The rule** is unchanged.
+- **The reference is stronger than a3 was:** inner r is 0.663 on PA (a3: 0.618) and 0.756 on AP
+  (a3: 0.728).
+
+| Arm | PA Δ vs 2b (12) | Better | p | AP Δ vs 2b (7) | Better | Rule | Raw boxes, PA Δ |
+|---|---|---|---|---|---|---|---|
+| d1 PA runs only, 20k | +0.018 | 10/12 | 0.034 | −0.260 | 0/7 | fail | +0.005 (8/12) |
+| d2 2b + 6k on PA runs | +0.020 | 12/12 | 0.0005 | −0.052 | 0/7 | fail | +0.019 (10/12) |
+| d3 2b + 6k on all runs (control) | −0.003 | 4/12 | 0.20 | +0.005 | 6/7 | fail | +0.009 (9/12) |
+| d2 vs d3 (specialisation alone) | **+0.034** | **12/12** | 0.0005 | | | pass | +0.013 (10/12) |
+| d4 AP runs only, 20k (new) | −0.276 | 0/12 | 0.0005 | +0.029 | 6/7 | AP: not ruled | — |
+
+What this shows:
+- **Under the pre-registered rule, per-encoding training still fails.** d2 needed +0.03 over the
+  pooled model on PA, and also over its control. It beats the control (+0.034, 12/12 subjects)
+  but gains only +0.020 over 2b.
+- **Specialising now helps both encodings more clearly:**
+  - on PA, d2 beats its control in every subject; on the raw boxes it added +0.013;
+  - on AP, the AP-only model beats the pooled model in 6 of 7 subjects, by +0.029.
+- **More pooled training no longer helps.** d3 changes PA by −0.003 and AP by +0.005, so the pooled
+  model is near its plateau. d2's gain therefore comes from specialising, not from extra steps.
+- **The fine-tune and the AP-only model end in different places:**
+  - d2's PA curve is still rising at 6k steps: 0.663, 0.678, 0.685 and 0.691 at 0, 2, 4 and 6k.
+    A longer fine-tune might reach +0.03, but that would be a new, post-hoc arm.
+  - d4's AP curve has flattened at about 0.80.
+- **Models trained on one encoding still fail on the other:**
+  - PA-only reaches 0.45 on AP, and AP-only reaches 0.37 on PA.
+  - Topup now matches the two encodings' geometry (0.29 mm residual).
+  - So what differs between AP and PA eyes is the signal itself. This fits PA's 30 % lower eye
+    intensity.
+- **A two-model decoder would gain about +0.02 on PA and +0.03 on AP,** on one fold and one seed.
+  - That is below the bar set in advance, but about the size of the whole realign + topup gain.
+  - A 5-fold test would settle it: pooled 2b, then a 6k-step fine-tune for each encoding (an AP
+    fine-tune is untested), about 4 GPU-hours. It has not been queued (decisions ★★25).
