@@ -19,5 +19,5 @@ export PATH="$HOME/.pixi/bin:$HOME/.local/bin:$PATH"
 export HCPET_GM_SCRATCH="${TMPDIR:-/tmp}/hcpet_gm_${SLURM_JOB_ID:-x}"
 echo "== $(date) $(hostname) job ${SLURM_JOB_ID:-?}_${SLURM_ARRAY_TASK_ID:-0} CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-}"
 nvidia-smi --query-gpu=name,uuid,memory.total --format=csv,noheader
-exec uv run python scripts/gm_regime.py worker --name "slurm-${SLURM_JOB_ID:-x}_${SLURM_ARRAY_TASK_ID:-0}" \
+exec uv run --no-sync python scripts/gm_regime.py worker --name "slurm-${SLURM_JOB_ID:-x}_${SLURM_ARRAY_TASK_ID:-0}" \
   --slurm --until "$UNTIL"
