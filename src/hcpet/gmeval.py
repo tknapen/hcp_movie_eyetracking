@@ -435,8 +435,13 @@ def fisher_mean(values: Float[Array, " n"]) -> float:
 def subject_bootstrap_ci(
     per_subject: dict[str, float], *, n_boot: int = 2000, seed: int = 0, level: float = 0.95
 ) -> tuple[float, float]:
-    """Percentile CI of the median across subjects, resampling subjects with replacement."""
-    v = np.array([x for x in per_subject.values() if np.isfinite(x)], dtype=np.float64)
+    """Percentile CI of the median across subjects, resampling subjects with replacement.
+
+    Subjects are taken in sorted order, so the CI does not depend on the dict's order."""
+    v = np.array(
+        [per_subject[k] for k in sorted(per_subject) if np.isfinite(per_subject[k])],
+        dtype=np.float64,
+    )
     if v.size < 2:
         return float("nan"), float("nan")
     rng = np.random.default_rng(seed)

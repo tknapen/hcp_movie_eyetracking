@@ -240,6 +240,13 @@ def test_subject_bootstrap_ci_brackets_the_median():
     assert lo < 0.5 < hi
 
 
+def test_subject_bootstrap_ci_does_not_depend_on_dict_order():
+    rng = np.random.default_rng(3)
+    vals = {f"s{i:02d}": float(v) for i, v in enumerate(rng.normal(0.03, 0.05, 40))}
+    shuffled = dict(reversed(list(vals.items())))
+    assert subject_bootstrap_ci(vals, n_boot=500) == subject_bootstrap_ci(shuffled, n_boot=500)
+
+
 def test_paired_wilcoxon_uses_only_shared_finite_subjects():
     new = {"a": 0.9, "b": 0.8, "c": 0.7, "d": float("nan"), "e": 0.6}
     old = {"a": 0.5, "b": 0.4, "c": 0.3, "d": 0.2, "f": 0.1}

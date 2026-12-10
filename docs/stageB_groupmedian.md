@@ -839,8 +839,14 @@ Gain over the median null: all +0.030 (p 0.057; raw +0.001), AP +0.082, PA −0.
 - The last sentence of the previous section was wrong in one respect: **preprocessing** could fix
   part of PA, about half of its deficit against the null. The remainder matches the PA eye-signal
   loss that topup cannot undo.
-- The rule against the null (p < 0.05) is missed narrowly; seed 1 on the new boxes is running
-  (started 2026-12-10 07:31).
+- The rule against the null (p < 0.05) is missed narrowly.
+
+**Seed 1 (2026-12-10) replicates it.** New vs raw boxes: PA +0.020 (48/70, p 0.0004), AP −0.004
+(n.s.). The pre-registered primary, both seeds averaged per subject, gives **+0.034 over the null
+[+0.003, +0.044], p = 0.057: a miss** (the same p as seed 0 because the rank sums coincide,
+W = 1095). Release gate vs production: all −0.025 (p 0.04), AP −0.017, PA −0.024. Exploratory:
+the two-seed ensemble beats the null, +0.037 (48/76, p = 0.026), AP +0.086, PA −0.027
+(`ensemble_A_all_R_lr6e-5_mcsdc_seeds01.tsv`). Full tables: `docs/preproc7t.md` § Results.
 
 ### Stage 2d on the realigned + topup boxes (fold 0, inner split, seed 0; 2026-12-10)
 

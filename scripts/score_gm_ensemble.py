@@ -8,6 +8,8 @@ runs and movie-content TRs, exactly as score_gm_cv.py; per subject: Fisher-z mea
 then medians over subjects and paired Wilcoxon tests.
 
     uv run python scripts/score_gm_ensemble.py --model A_all_R_lr6e-5 --seeds 0 1
+    uv run python scripts/score_gm_ensemble.py --model A_all_R_lr6e-5_mcsdc \
+        --cv-dir data/generated/gm_cv_mcsdc
 """
 
 from __future__ import annotations
@@ -57,10 +59,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--model", default="A_all_R_lr6e-5")
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1])
     ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument(
+        "--cv-dir", type=Path, default=CV, help="CV directory (test runs, medians, scores/)"
+    )
     args = ap.parse_args(argv)
+    cv = args.cv_dir
     min_n = load_conservative_config().min_scored_trs
     tests = pl.read_csv(
-        CV / "test_runs.tsv", separator="\t", schema_overrides={"subject": pl.String}
+        cv / "test_runs.tsv", separator="\t", schema_overrides={"subject": pl.String}
     ).filter(pl.col("pool_good") & pl.col("seed").is_in(args.seeds))
     content = {
         m: segments.content_tr_mask(segments.build_segment_table(m, n)).to_numpy()
@@ -78,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
             if k is None or not f.is_file():
                 break
             preds[f"seed{s}"] = load(f, n)
-            meds.append(np.load(CV / "medians" / "A" / f"seed{s}" / f"fold{k}" / f"{mv}.npy"))
+            meds.append(np.load(cv / "medians" / "A" / f"seed{s}" / f"fold{k}" / f"{mv}.npy"))
         if len(preds) != len(args.seeds):
             missing += 1
             continue
@@ -94,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
     df = pl.DataFrame(rows)
     out = (
         args.out
-        or CV / "scores" / f"ensemble_{args.model}_seeds{''.join(map(str, args.seeds))}.tsv"
+        or cv / "scores" / f"ensemble_{args.model}_seeds{''.join(map(str, args.seeds))}.tsv"
     )
     out.parent.mkdir(parents=True, exist_ok=True)
     df.write_csv(out, separator="\t")

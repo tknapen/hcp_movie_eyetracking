@@ -208,12 +208,33 @@ score (76 subjects). Table: `data/generated/gm_cv_mcsdc/scores/boxset_compare.ts
 | AP (24) | −0.025 (p 0.014) | −0.018 (p 0.25) |
 | PA (25) | −0.046 (p 0.0004) | −0.021 (p 0.03) |
 
+**Seed 1** (a different 5-fold split of the same subjects; `scores/boxset_compare_seed1.tsv`):
+
+| seed 1, r with own gaze | raw boxes | realigned + topup | paired Δ [95 % CI] | p | better |
+|---|---|---|---|---|---|
+| all (76) | 0.710 | 0.724 | +0.009 [+0.000, +0.016] | 0.006 | 48 |
+| AP (61) | 0.779 | 0.784 | −0.004 [−0.012, +0.003] | 0.34 | 27 |
+| PA (70) | 0.647 | 0.670 | +0.020 [+0.007, +0.038] | 0.0004 | 48 |
+
+| new boxes, vs the null and production | seed 1 | seeds 0–1 averaged (pre-registered) | two-seed ensemble (exploratory) |
+|---|---|---|---|
+| all, vs null | +0.034 (p 0.065) | **+0.034 (p 0.057)** | +0.037 (p 0.026, 48/76) |
+| AP, vs null | +0.084 (p 2e-8) | +0.083 (p 1e-8) | +0.086 (55/61) |
+| PA, vs null | −0.032 (p 0.0008) | −0.032 (p 0.001) | −0.027 (26/70) |
+| all, vs production (28) | | −0.025 (p 0.04) | |
+
+Seed 1's raw-box model scored higher than seed 0's (0.710 vs 0.695), so its paired gain is
+smaller; the two new-box models agree (0.720, 0.724). The ensemble averages each subject's two
+held-out predictions (`scripts/score_gm_ensemble.py --cv-dir data/generated/gm_cv_mcsdc`); it
+gains +0.006 over the single seeds in 76 of 76 subjects.
+
 * **The gain is PA's.** Realignment + topup lift PA by +0.032 and leave AP where it was. It halves
   PA's deficit against the null (−0.059 -> −0.032) but does not close it. That fits the QC:
   topup restores geometry, not the dephased eye signal.
 * **Against the null the model now just misses the pre-registered bar** (p < 0.05): +0.030 at
-  p = 0.057, where the raw boxes gave +0.001. Seed 1 on the new boxes is running to settle it
-  (started 2026-12-10 07:31).
+  p = 0.057, where the raw boxes gave +0.001. **Seed 1 (2026-12-10) replicates it** (table below).
+  The pre-registered primary, both seeds averaged per subject: **+0.034 [+0.003, +0.044],
+  p = 0.057, a miss.** The same p as seed 0 is a coincidence: both have rank sum W = 1095.
 * **Per-encoding models (stage 2d rerun, fold 0) still miss the pre-registered +0.03 over the
   pooled model.** The PA fine-tune gains +0.020 (12/12 subjects). Each encoding now gains about
   0.02-0.03 from a model of its own: the PA fine-tune beats its all-runs control by +0.034 (12/12),

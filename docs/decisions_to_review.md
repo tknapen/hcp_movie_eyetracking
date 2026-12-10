@@ -137,8 +137,14 @@ details are in `docs/preproc7t.md`. I took these decisions overnight on my own:
   cannot undo. This revises ★★23: the boxes did limit PA, through missing preprocessing.
 - My calls overnight: the new boxes are the box set from now on (your "adopt it"). Zero-filled
   eye voxels at the slab edge (median 0.3 % of AP voxel-volumes) are left to deepMReye's
-  missing-value handling. **Seed 1 on the new boxes is running** (started 07:31, done about
-  13:30), to settle the p = 0.057.
+  missing-value handling.
+- **Seed 1 (done 13:07) replicates seed 0.** New vs raw boxes: PA +0.020 (48/70, p 0.0004), AP
+  −0.004 (n.s.), all +0.009 (p 0.006). **The pre-registered verdict (seeds 0–1 averaged per
+  subject) is still a miss: +0.034 over the null [+0.003, +0.044], p = 0.057**; the rule needs
+  p < 0.05. That p equals seed 0's by coincidence: the rank sums are the same (W = 1095). The
+  release gate against production fails (all −0.025, p 0.04). Exploratory, not the
+  pre-registered test: the two-seed ensemble beats the null by +0.037 (48/76, p = 0.026); AP +0.086,
+  PA −0.027. The weekend's per-encoding regime runs (★★27) aim at this gap.
 - Per-encoding check on the new boxes (your "Yes", 2026-12-09, with an AP-only model added):
   it **fails the rule again, but by less**; see ★★25.
 
