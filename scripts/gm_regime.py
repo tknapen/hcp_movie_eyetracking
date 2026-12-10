@@ -61,6 +61,7 @@ P_FT = (2e-5, 6e-5)
 STALE_S = 20 * 60
 MAX_ATTEMPTS = 3
 SLURM_IDLE_S = 20 * 60
+SLURM_NAME = "hcpet-regime"  # gm_regime_slurm.sh's job name
 # The trainer flags every regime unit shares: warm-up / stable / decay on the epoch sampler,
 # scored on the pipeline's own encoding, final weights kept.
 WSD = ["--schedule", "wsd", "--sampler", "epoch", "--pick", "last"]
@@ -1175,6 +1176,53 @@ def worker(name: str, gpu: str | None, idle_only: bool, slurm: bool, until: date
     return 0
 
 
+def slurm_ready() -> int:
+    """Units a cluster worker could start now."""
+    units = all_units()
+    done = {u["id"] for u in units if is_done(u)}
+    return sum(ready(u, "slurm", True, done, []) for u in units)
+
+
+def slurm_jobs() -> int:
+    q = subprocess.run(
+        ["squeue", "-h", "-u", os.environ.get("USER", ""), "-n", SLURM_NAME, "-o", "%i"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return len(q.stdout.split())
+
+
+def slurm_keeper(max_jobs: int, until: datetime, every_s: int = 600) -> int:
+    """Keep up to ``max_jobs`` cluster workers queued or running while there is work they
+    can do (each leaves after 20 idle minutes or 8 hours, so none sits on a GPU idle)."""
+    print(f"[keeper] up, at most {max_jobs} jobs, until {until}", flush=True)
+    while datetime.now() < until:
+        if plan_finished():
+            print("[keeper] the plan has no work left", flush=True)
+            return 0
+        n_ready, n_jobs = slurm_ready(), slurm_jobs()
+        for _ in range(min(n_ready, max_jobs) - n_jobs):
+            out = subprocess.run(
+                [
+                    "sbatch",
+                    "--parsable",
+                    "scripts/gm_regime_slurm.sh",
+                    until.isoformat(timespec="minutes"),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=PROJ,
+            )
+            print(
+                f"[keeper] {time.strftime('%F %T')} {n_ready} ready, {n_jobs} jobs: submitted {out.stdout.strip()} {out.stderr.strip()}",
+                flush=True,
+            )
+        time.sleep(every_s)
+    return 0
+
+
 def status() -> int:
     units = all_units()
     done = {u["id"] for u in units if is_done(u)}
@@ -1212,6 +1260,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("plan", help="write step 1's units (idempotent)")
     sub.add_parser("status")
+    kp = sub.add_parser("slurm-keeper", help="keep cluster workers queued while work is ready")
+    kp.add_argument("--max", type=int, default=4)
+    kp.add_argument("--until", required=True)
     dc = sub.add_parser("decide", help="run one decide unit (workers call this)")
     dc.add_argument("--unit", required=True)
     w = sub.add_parser("worker")
@@ -1229,6 +1280,8 @@ def main(argv: list[str] | None = None) -> int:
         return status()
     if args.cmd == "decide":
         return decide(args.unit)
+    if args.cmd == "slurm-keeper":
+        return slurm_keeper(args.max, datetime.fromisoformat(args.until))
     gpu = args.gpu or (os.environ.get("CUDA_VISIBLE_DEVICES") if args.slurm else None)
     if not gpu:
         raise SystemExit("a worker needs --gpu (or --slurm with CUDA_VISIBLE_DEVICES set)")
