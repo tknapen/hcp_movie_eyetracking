@@ -69,6 +69,35 @@ tol 5 ms. Plan-derived, not tuned to this data. **Reflect:** any you want revisi
 *Added on restart (2026-08-20), from the July production phase — details in
 `stageB_production.md`:*
 
+## ★★27. AP and PA are trained as two separate pipelines (2026-12-10) — PI decided
+**Decision.** Each phase-encoding direction gets its own model, its own training run, its own
+scores and its own verdict. AP and PA are two separate pipelines. A model pooled over both is no
+longer the product, and the pre-registered 2d rule (+0.03 with 9 of 12 subjects better) no longer
+decides this question.
+
+**The evidence behind it** (★★25, realigned + topup boxes, fold 0 inner split):
+- an AP-only model beats the pooled model on AP by +0.029 (6 of 7 subjects);
+- a PA fine-tune beats the pooled model on PA by +0.020 (12 of 12) and its all-runs control by
+  +0.034 (12 of 12);
+- each encoding's model fails on the other's runs (r 0.45 and 0.37), so a run has to be decoded
+  by the model of its own encoding. Against the pooled model on the same runs, each loses
+  about 0.3.
+
+**What follows from it:**
+- The CV verdict, the release gate and the comparison with the median null are reported per
+  pipeline. The rule for each is fixed before the next CV runs.
+- Every training-regime test runs per encoding, on that encoding's runs, and is scored on that
+  encoding's inner-validation subjects.
+- The rest decoder applies the model that matches each rest run's encoding.
+- The 5-fold two-model test offered in ★★25 (pooled, then a 6k-step fine-tune per encoding) is
+  folded into the regime plan below.
+- **Open:** may a pipeline start from a checkpoint pooled over both encodings (2d's best PA model
+  did: pooled, then fine-tuned on PA), or must each start from the public pretrained weights?
+
+**Next, planned and not yet run:** optimise each pipeline's training regime: a higher peak
+learning rate that is then annealed, longer training and the epoching. The plan is discussed
+with the PI before anything runs.
+
 ## ★★26. The boxes were cut from raw EPIs; a realign + topup pipeline replaces them (2026-12-08)
 Matthias suspected it, and it is true: until 2026-12-08 every deepMReye box (`stageB_all`,
 `_syn`, `_v050`, the PA salvage) was cut from the **unprocessed** EPIs. There was no head-motion

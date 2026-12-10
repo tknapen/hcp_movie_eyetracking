@@ -885,3 +885,11 @@ What this shows:
   - That is below the bar set in advance, but about the size of the whole realign + topup gain.
   - A 5-fold test would settle it: pooled 2b, then a 6k-step fine-tune for each encoding (an AP
     fine-tune is untested), about 4 GPU-hours. It has not been queued (decisions ★★25).
+
+### PI decision: two separate pipelines (2026-12-10)
+The PI decided to train AP and PA as two separate pipelines, despite the pre-registered rule
+(decisions ★★27). From here on each encoding has its own model, training run, scores and verdict.
+The next step is a per-encoding training-regime plan: a higher peak learning rate annealed over a
+longer run, and the epoching. It is agreed with the PI before anything runs. It is still open
+whether a pipeline may start from a pooled checkpoint, as d2 did, or must start from the public
+pretrained weights.
