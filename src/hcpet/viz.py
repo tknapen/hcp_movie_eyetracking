@@ -6,6 +6,7 @@ or pipeline rule that writes to ``results/figures/``.
 """
 
 import html
+import itertools
 import json
 import textwrap
 from typing import Any
@@ -914,6 +915,31 @@ def _dodge(
     return [(y, t) for y, (_, t) in zip(ys, items, strict=True)]
 
 
+def _clear_spot(
+    paths: list[list[tuple[float, float]]], *, width: float, y_line: float, x0: float, x1: float
+) -> tuple[float, float]:
+    """Where to write a reference line's label (text x, baseline y, in pixels): left,
+    middle or right, just above or below the line, whichever keeps the label furthest
+    from the drawn series."""
+    best, best_gap = (x0 + 4, y_line - 5), -1.0
+    for frac in (0.0, 0.5, 1.0):
+        xa = x0 + 4 + frac * (x1 - x0 - 8 - width)
+        for ty in (y_line - 5, y_line + 14):  # baseline above, or below, the line
+            yc = ty - 4  # the label's vertical centre
+            gap = 1e9
+            for pts in paths:
+                for (ax_, ay), (bx, by) in itertools.pairwise(pts):
+                    lo_x, hi_x = max(xa, min(ax_, bx)), min(xa + width, max(ax_, bx))
+                    if lo_x > hi_x:
+                        continue
+                    for xq in (lo_x, (lo_x + hi_x) / 2, hi_x):  # the segment over the label
+                        t = 0.0 if bx == ax_ else (xq - ax_) / (bx - ax_)
+                        gap = min(gap, abs(ay + t * (by - ay) - yc))
+            if gap > best_gap + 2:  # prefer the earlier spot unless clearly better
+                best, best_gap = (xa, ty), gap
+    return best
+
+
 def svg_line_panel(
     series: list[dict[str, Any]],
     *,
@@ -981,6 +1007,7 @@ def svg_line_panel(
         for v, _, col in hlines or []
     )
     ends: list[tuple[float, str]] = []
+    paths: list[list[tuple[float, float]]] = []
     for s in series:
         pts = [
             (X(float(a)), Y(float(b)))
@@ -989,6 +1016,7 @@ def svg_line_panel(
         ]
         if len(pts) < 2:
             continue
+        paths.append(pts)
         d = " ".join(f"{a:.1f},{b:.1f}" for a, b in pts)
         dash = ' stroke-dasharray="5 3"' if s.get("dash") else ""
         out.append(
@@ -1001,12 +1029,13 @@ def svg_line_panel(
         f'<text x="{x1 + 6}" y="{yy + 4:.1f}" fill="var(--viz-ink)">{html.escape(lab)}</text>'
         for yy, lab in _dodge(ends, gap=12, lo=y0, hi=h - 6)
     )
-    out.extend(  # reference-line labels last, on a halo, so no line runs through them
-        f'<text x="{x0 + 4}" y="{Y(v) - 4:.1f}" fill="var(--viz-ink2)" paint-order="stroke" '
-        f'stroke="var(--viz-surface)" stroke-width="4" stroke-linejoin="round">'
-        f"{html.escape(lab)}</text>"
-        for v, lab, _ in hlines or []
-    )
+    for v, lab, _ in hlines or []:  # each label where it is furthest from every line
+        tx, ty = _clear_spot(paths, width=6.2 * len(lab), y_line=Y(v), x0=x0, x1=x1)
+        out.append(
+            f'<text x="{tx:.1f}" y="{ty:.1f}" fill="var(--viz-ink2)" paint-order="stroke" '
+            f'stroke="var(--viz-surface)" stroke-width="3" stroke-linejoin="round">'
+            f"{html.escape(lab)}</text>"
+        )
     out.append(
         f'<line class="vz-x" x1="0" x2="0" y1="{y0}" y2="{y1}" stroke="var(--viz-ink2)" opacity="0"/>'
         "</svg>"
