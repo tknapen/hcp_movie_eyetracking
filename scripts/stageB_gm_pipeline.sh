@@ -141,6 +141,10 @@ train_one() {  # arm seed fold [steps] [tag] [trainer flags...]
   # An empty value would set CUDA_VISIBLE_DEVICES="" and silently train on CPU for days.
   [[ "$gpu" =~ ^GPU- ]] || { echo "FATAL: no usable GPU ('$gpu')"; return 1; }
   echo "-- $arm${tag:+ [$tag]} seed $seed fold $fold on $gpu (steps=${steps:-arm default}${*:+ $*}) — $(date) --"
+  # Re-enter the project by its absolute path: pixi needs getcwd(), which failed with ENOENT
+  # after 4 h of training on 2026-12-10 (03:13, fold 4 of stage2b_mcsdc), most likely because
+  # the NFS mount under the old working directory had been replaced.
+  cd "$PROJ" || return 1
   # Grow GPU memory on demand instead of TF grabbing the whole card: the node is shared.
   TF_FORCE_GPU_ALLOW_GROWTH=true CUDA_VISIBLE_DEVICES="$gpu" pixi run -e deepmreye python scripts/stageB_gm_train.py \
     --arm "$arm" --seed "$seed" --fold "$fold" --cv-dir "$CV" ${steps:+--steps "$steps"} ${tag:+--tag "$tag"} "$@"
