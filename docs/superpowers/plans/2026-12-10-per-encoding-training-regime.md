@@ -156,6 +156,27 @@ test against the frozen trainer `logs/frozen/stageB_gm_train_a6ae3e3.py` checks 
   - GPU 0 (idle only: it never starts on a GPU with a foreign process, and a watchdog stops its
     unit as soon as one appears; the unit is resumed later);
   - Slurm array jobs on `defq-gpu`, which leave after 20 min with nothing ready.
+- **Snellius (an option, not in use; recorded 2026-12-12):**
+  - The PI has GPU budget on Snellius (SURF). It is offline for now because of a security
+    vulnerability: from this server every login address gave "No route to host" on 2026-12-12.
+  - Why it matters: the A30s never ran a unit, because `defq-gpu` has been drained for
+    "Maintenance Monday" since 2026-12-10. On the two T4s, steps 3–4 run past the workers'
+    stop (2026-12-15 09:00), to about 2026-12-16. On Snellius every remaining unit could run at
+    once, on GPUs several times faster than a T4.
+  - What a run needs:
+    - the 634 boxes in `data/generated/stageB_all_mcsdc` (57 GB);
+    - `data/generated/gm_cv_mcsdc` (12 MB). Its CSVs hold absolute box and label paths, so
+      rewrite them in the copy;
+    - `datasets_1to6.h5` (0.44 GB);
+    - the pixi `deepmreye` env;
+    - about 36 GB of RAM and one CPU core, which fits one GPU slot.
+  - How:
+    - the runner and its deciders stay here, and Snellius only trains;
+    - clone the code from GitHub, copy the data once and run a short speed test;
+    - submit the ready training units as Slurm jobs;
+    - copy each output dir back before writing its done marker here.
+  - HCP terms: the boxes are derived HCP data. Keep them in our own Snellius space where others
+    can't read them, and delete them afterwards.
 - **Decide units** apply the rules in §2. They write `decisions/<step>.json` and create the next
   step's units.
 - **Report:** `dash_gm_regime.html`, built with `hcpet.viz`, with validation and training-loss
