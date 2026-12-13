@@ -218,3 +218,179 @@ def test_decide_runs_the_named_decider(root, monkeypatch):
     assert rg.decide("d_ok") == 0
     assert seen[0]["id"] == "d_ok"
     assert rg.decide("d_boom") == 1
+
+
+# ----------------------------------------------------------------------------- step 2e
+def _d2f(pa_length="4p", pa_kind="wsd"):
+    """decisions/step2final.json as decide_2final writes it (2a winners at 4 passes)."""
+    out = {"precision": "mixed16"}
+    for e in rg.ENCS:
+        out[e] = {
+            "carried_into_step3": {
+                "kind": "wsd",
+                "init": "pretrained",
+                "peak": 6e-05,
+                "length": "4p",
+                "warmup": 1000,
+                "cell": f"rg_2a_{e}_p6e-5_c4p",
+            }
+        }
+    pa = out["PA"]["carried_into_step3"]
+    pa["length"] = pa_length
+    if pa_kind == "incumbent":
+        out["PA"]["carried_into_step3"] = {"kind": "incumbent", "cell": "PAonly_mcsdc"}
+    return out
+
+
+def test_step2e_units_continue_pa_from_4_to_8_passes(root):
+    units = rg.step2e_units(_d2f())
+    byid = {u["id"]: u for u in units}
+    stab = [f"2e_PA_p6e-5_s8p_f{k}" for k in rg.TUNE_FOLDS]
+    cool = [f"2e_PA_p6e-5_c8p_f{k}" for k in rg.TUNE_FOLDS]
+    assert set(byid) == {*stab, *cool, "decide_2e"}  # AP stays at 4 passes
+    assert byid["decide_2e"]["after"] == cool
+    for k in rg.TUNE_FOLDS:
+        so = rg.out_of("rg_2a_PA_p6e-5_s", 0, k)
+        s, c = byid[stab[k]], byid[cool[k]]
+        assert s["tag"] == "rg_2a_PA_p6e-5_s"  # the same stable run, continued
+        assert _flag(s["args"], "--resume") == str(so / "ckpt" / "4p")
+        assert _flag(s["args"], "--decay-start") == "8p"
+        assert _flag(s["args"], "--save-at") == "8p"
+        assert s["needs"] == [str(so / "ckpt" / "4p" / "state.json")]
+        assert s["done_if"] == [str(so / "ckpt" / "8p" / "state.json")]
+        assert c["tag"] == "rg_2a_PA_p6e-5_c8p"
+        assert _flag(c["args"], "--resume") == str(so / "ckpt" / "8p")
+        assert _flag(c["args"], "--decay-start") == "8p"
+        assert _flag(c["args"], "--decay-steps") == "0.2x"
+        assert c["needs"] == [str(so / "ckpt" / "8p" / "state.json")]
+        for a in (s["args"], c["args"]):  # the recipe the stable run was started with
+            assert _flag(a, "--lr") == "6e-05"
+            assert _flag(a, "--warmup") == "1000"
+            assert _flag(a, "--precision") == "mixed16"
+            assert _flag(a, "--train-encoding") == "PA"
+            assert _flag(a, "--schedule") == "wsd"
+    assert rg.step2e_units(_d2f(pa_length="2p")) == []
+    assert rg.step2e_units(_d2f(pa_kind="incumbent")) == []
+
+
+def _scores(base, gain, n=20, better=None):
+    better = n if better is None else better
+    return {f"s{i}": base + (gain if i < better else -gain / 10) for i in range(n)}
+
+
+@pytest.mark.parametrize(
+    ("gain", "better", "adopt"), [(0.02, 20, True), (0.003, 20, False), (0.02, 8, False)]
+)
+def test_decide_2e_keeps_8_passes_only_for_a_real_gain(root, monkeypatch, gain, better, adopt):
+    rg.write_decision("step2final", _d2f())
+    ref = _scores(0.70, 0.0)
+    new = {k: v + (gain if i < better else -0.001) for i, (k, v) in enumerate(ref.items())}
+    tables = {"rg_2a_PA_p6e-5_c4p": ref, "rg_2a_PA_p6e-5_c8p": new}
+    monkeypatch.setattr(rg, "tuning_scores", lambda tag, e: tables[tag])
+    monkeypatch.setattr(rg, "_noise", lambda e: {"sd": 0.01, "se": 0.002, "n": 20})
+    rg.decide_2e({})
+    d = rg.read_decision("step2e")["PA"]
+    assert d["adopt"] is adopt
+    assert d["length"] == ("8p" if adopt else "4p")
+    assert d["cell"] == ("rg_2a_PA_p6e-5_c8p" if adopt else "rg_2a_PA_p6e-5_c4p")
+    assert "AP" not in rg.read_decision("step2e")
+
+
+def test_decide_2e_keeps_4_passes_when_the_branches_failed(root, monkeypatch):
+    rg.write_decision("step2final", _d2f())
+
+    def missing(tag, e):
+        raise SystemExit(f"{tag}: missing")
+
+    monkeypatch.setattr(rg, "tuning_scores", missing)
+    rg.decide_2e({})
+    assert rg.read_decision("step2e")["PA"]["adopt"] is False
+
+
+@pytest.mark.parametrize("planned", [False, True])
+def test_decide_3final_waits_for_step_2e_when_it_is_planned(root, monkeypatch, planned):
+    d2f = _d2f()
+    rg.write_decision("step2final", d2f)
+    if planned:
+        rg.write_units(rg.step2e_units(d2f))
+    monkeypatch.setattr(rg, "tuning_scores", lambda tag, e: _scores(0.7, 0.0))
+    monkeypatch.setattr(rg, "_noise", lambda e: {"sd": 0.01, "se": 0.002, "n": 20})
+    rg.decide_3({})  # nothing beats the winner: no combined runs
+    u = json.loads((rg.ROOT / "units" / "decide_3final.json").read_text())
+    assert u["after"] == (["decide_2e"] if planned else [])
+
+
+@pytest.mark.parametrize(("knobs", "ext"), [([], True), (["wd"], True), (["wd"], False)])
+def test_decide_3final_applies_the_longer_length(root, monkeypatch, knobs, ext):
+    rg.write_decision("step2final", _d2f())
+    knob_v = {"adopt": True, "mean_diff": 0.01}
+    rg.write_decision(
+        "step3",
+        {
+            e: {
+                "adopted": knobs if e == "PA" else [],
+                "knobs": dict.fromkeys(knobs, knob_v),
+                "tta_adopted": False,
+            }
+            for e in rg.ENCS
+        },
+    )
+    if ext:
+        pa = {"adopt": True, "length": "8p", "cell": "rg_2a_PA_p6e-5_c8p"}
+        rg.write_decision("step2e", {"PA": pa})
+    seen = {}
+    monkeypatch.setattr(rg, "step4_units", lambda fin: seen.update(fin) or [])
+    rg.decide_3final({})
+    fin = rg.read_decision("final")
+    assert fin["AP"]["config"]["length"] == "4p"
+    assert fin["AP"]["tuning_cell"] == "rg_2a_AP_p6e-5_c4p"
+    pa = fin["PA"]
+    assert pa["config"]["length"] == ("8p" if ext else "4p")
+    if ext and knobs:
+        assert pa["tuning_cell"] == "rg_4_PA_tune"
+        assert pa["retrain_tuning_cell"] is True
+    elif ext:
+        assert pa["tuning_cell"] == "rg_2a_PA_p6e-5_c8p"
+        assert pa["retrain_tuning_cell"] is False
+    else:
+        assert pa["tuning_cell"] == "rg_3_PA_wd"
+        assert pa["retrain_tuning_cell"] is False
+    assert seen["PA"] == pa
+
+
+@needs_cv
+@pytest.mark.parametrize("tta", [False, True])
+def test_step4_retrains_the_tuning_cell_at_the_longer_length(root, tta):
+    d2f = _d2f()
+    fin = {"precision": "mixed16"}
+    for e in rg.ENCS:
+        cfg = d2f[e]["carried_into_step3"]
+        fin[e] = {"config": cfg, "knobs": [], "tta": tta, "tuning_cell": cfg["cell"]}
+    pa_cfg = d2f["PA"]["carried_into_step3"] | {"length": "8p", "cell": "rg_2a_PA_p6e-5_c8p"}
+    fin["PA"] = {
+        "config": pa_cfg,
+        "knobs": ["wd"],
+        "tta": tta,
+        "tuning_cell": "rg_4_PA_tune",
+        "retrain_tuning_cell": True,
+    }
+    units = rg.step4_units(fin)
+    byid = {u["id"]: u for u in units}
+    for k in rg.TUNE_FOLDS:
+        t = byid[f"4_PA_tune_f{k}"]
+        assert t["tag"] == "rg_4_PA_tune"
+        assert t["seed"] == 0
+        assert _flag(t["args"], "--decay-start") == "8p"
+        assert _flag(t["args"], "--wd-to-init") == "0.05"
+        assert f"4_AP_tune_f{k}" not in byid
+        if tta:
+            assert byid[f"4_PA_tta_s0_f{k}"]["after"] == [t["id"]]
+            assert byid[f"4_AP_tta_s0_f{k}"]["after"] == []
+        else:
+            linked = rg.out_of("rg_final_PA", 0, k)
+            assert linked.is_symlink()
+            assert linked.resolve() == rg.out_of("rg_4_PA_tune", 0, k).resolve()
+    assert _flag(byid["4_PA_s1_f3"]["args"], "--decay-start") == "8p"
+    assert _flag(byid["4_AP_s1_f3"]["args"], "--decay-start") == "4p"
+    assert _flag(byid["4_PA_lomo_final"]["args"], "--decay-start") == "8p"
+    assert set(byid["decide_4"]["after"]) == set(byid) - {"decide_4"}

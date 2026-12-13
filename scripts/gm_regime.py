@@ -8,6 +8,7 @@ a heartbeat, run the unit, and mark it done. Decide units apply the plan's rules
 runs on unattended. Only inner-validation subjects choose anything.
 
     uv run python scripts/gm_regime.py plan
+    uv run python scripts/gm_regime.py plan-2e   # PI 2026-12-13: PA 4 -> 8 passes (step 2e)
     uv run python scripts/gm_regime.py worker --name gpu1 --gpu GPU-14d582b4-... --until 2026-12-14T09:00
     uv run python scripts/gm_regime.py worker --name gpu0 --gpu GPU-0871c6de-... --idle-only --until ...
     uv run python scripts/gm_regime.py worker --name slurm-<jobid> --slurm --until ...
@@ -515,6 +516,99 @@ def decide_2final(u: dict[str, Any]) -> None:
     print(f"created {write_units(step3_units(out))} step-3 units", flush=True)
 
 
+# ----------------------------------------------------------------------------- step 2e
+# Added by the PI on 2026-12-13, after step 2: PA's validation curve was still rising at 4
+# passes (AP's had flattened), so PA's stable run continues to 8 passes and cools down there.
+# Step 3 stays at the step-2 length; the length decided here applies from step 4 on.
+LONGER: dict[str, tuple[str, str]] = {"PA": ("4p", "8p")}
+
+
+def step2e_units(d2f: dict[str, Any]) -> list[dict[str, Any]]:
+    """Continue the step-2 winner's stable run from its saved state at the picked length to
+    the LONGER length, and cool it down there (as step 2b did from 2 to 4 passes)."""
+    units: list[dict[str, Any]] = []
+    branches: list[str] = []
+    prec = ["--precision", d2f["precision"]]
+    for e, (have, want) in LONGER.items():
+        cfg = d2f[e]["carried_into_step3"]
+        if cfg["kind"] != "wsd" or cfg["init"] != "pretrained" or cfg["length"] != have:
+            continue  # only the 2a schedule, picked at the length the extension starts from
+        peak = float(cfg["peak"])
+        name = f"p{p_label(peak)}"
+        common = [*WSD, *enc_flags(e), *prec, "--warmup", str(cfg["warmup"]), "--lr", str(peak)]
+        stable = f"rg_2a_{e}_{name}_s"
+        for k in TUNE_FOLDS:
+            so = out_of(stable, TUNE_SEED, k)
+            units.append(
+                train_unit(
+                    f"2e_{e}_{name}_s{want}_f{k}",
+                    "2e",
+                    stable,
+                    k,
+                    [
+                        *(*common, "--resume", str(so / "ckpt" / have), "--decay-start", want),
+                        *("--save-at", want, "--val-every", "0.25p"),
+                    ],
+                    needs=[so / "ckpt" / have / "state.json"],
+                    done_if=[so / "ckpt" / want / "state.json"],
+                    priority=3,
+                )
+            )
+            units.append(
+                train_unit(
+                    f"2e_{e}_{name}_c{want}_f{k}",
+                    "2e",
+                    f"rg_2a_{e}_{name}_c{want}",
+                    k,
+                    [
+                        *(*common, "--resume", str(so / "ckpt" / want), "--decay-start", want),
+                        *("--decay-steps", "0.2x", *BRANCH_VAL),
+                    ],
+                    needs=[so / "ckpt" / want / "state.json"],
+                    priority=2,
+                )
+            )
+            branches.append(units[-1]["id"])
+    if units:
+        units.append(decide_unit("decide_2e", "2", "decide_2e", branches))
+    return units
+
+
+def decide_2e(u: dict[str, Any]) -> None:
+    """The longer length is kept only if it beats the step-2 winner by the adoption rule (the
+    same gate as 2 -> 4 passes): it doubles the cost of every later run of that pipeline."""
+    d2f = read_decision("step2final")
+    out: dict[str, Any] = {"rule": "LONGER length vs the step-2 winner, hcpet.gmregime.adopt"}
+    for e, (have, want) in LONGER.items():
+        cfg = d2f[e]["carried_into_step3"]
+        if cfg["kind"] != "wsd" or cfg["init"] != "pretrained" or cfg["length"] != have:
+            out[e] = {"adopt": False, "why": "the step-2 winner is not the 2a schedule at " + have}
+            continue
+        name = f"p{p_label(float(cfg['peak']))}"
+        new_tag = f"rg_2a_{e}_{name}_c{want}"
+        try:
+            new = tuning_scores(new_tag, e)
+        except (SystemExit, FileNotFoundError) as ex:  # a branch that failed for good
+            out[e] = {"adopt": False, "why": f"no scores for {new_tag}: {ex}"}
+            continue
+        ref = tuning_scores(cfg["cell"], e)
+        v = rules.adopt(new, ref, _noise(e))
+        out[e] = {
+            "means": {have: mean_score(ref), want: mean_score(new)},
+            f"{want}_vs_{have}": v,
+            "adopt": v["adopt"],
+            "length": want if v["adopt"] else have,
+            "cell": new_tag if v["adopt"] else cfg["cell"],
+        }
+    write_decision("step2e", out)
+
+
+def length_extension() -> dict[str, Any]:
+    """decisions/step2e.json, or {} if step 2e was never planned or has not been decided."""
+    f = ROOT / "decisions" / "step2e.json"
+    return json.loads(f.read_text()) if f.is_file() else {}
+
+
 # ----------------------------------------------------------------------------- step 3
 KNOBS: dict[str, list[str]] = {"aug": ["--augment", "2,2,0.1"], "wd": ["--wd-to-init", "0.05"]}
 TSNR_DROP = 0.25  # step 3c: the share of a fold's PA training runs left out, lowest tSNR first
@@ -672,12 +766,16 @@ def decide_3(u: dict[str, Any]) -> None:
                 for k in TUNE_FOLDS
             )
     write_decision("step3", out)
-    new.append(decide_unit("decide_3final", "3", "decide_3final", [x["id"] for x in new]))
+    after = [x["id"] for x in new]
+    if (ROOT / "units" / "decide_2e.json").is_file():  # the final length waits for step 2e
+        after.append("decide_2e")
+    new.append(decide_unit("decide_3final", "3", "decide_3final", after))
     print(f"created {write_units(new)} units", flush=True)
 
 
 def decide_3final(u: dict[str, Any]) -> None:
     d2, d3 = read_decision("step2final"), read_decision("step3")
+    ext = length_extension()
     out: dict[str, Any] = {}
     for e in ENCS:
         cfg = d2[e]["carried_into_step3"]
@@ -698,12 +796,21 @@ def decide_3final(u: dict[str, Any]) -> None:
                 if len(adopted) == 1
                 else "the combined run did not beat the winner: the best single knob (runner's rule)"
             )
+        retrain = False
+        if ext.get(e, {}).get("adopt"):
+            # step 2e: the longer length. Knobs were judged at the step-2 length and carry
+            # over; with a knob, the tuning folds need the final configuration trained anew.
+            cfg = cfg | {"length": ext[e]["length"], "cell": ext[e]["cell"]}
+            retrain = bool(knobs)
+            cell = f"rg_4_{e}_tune" if retrain else ext[e]["cell"]
+            note += f"; length {ext[e]['length']} (step 2e)"
         out.setdefault(e, {}).update(
             {
                 "config": cfg,
                 "knobs": knobs,
                 "tta": bool(d3[e]["tta_adopted"]),
                 "tuning_cell": cell,
+                "retrain_tuning_cell": retrain,
                 "why": note,
             }
         )
@@ -729,9 +836,28 @@ def step4_units(fin: dict[str, Any]) -> list[dict[str, Any]]:
         f = fin[e]
         final, base = f"rg_final_{e}", f"rg_final_{e}_base" if f["tta"] else f"rg_final_{e}"
         for k in TUNE_FOLDS:  # seed 0, folds 0-2: the tuning cell itself
+            first: list[str] = []
+            if f.get("retrain_tuning_cell"):  # step 2e changed the length under adopted knobs
+                units.append(
+                    train_unit(
+                        f"4_{e}_tune_f{k}",
+                        "4",
+                        f["tuning_cell"],
+                        k,
+                        [
+                            *config_args(f["config"], e, TUNE_SEED, k, fin["precision"]),
+                            *knob_flags(f["knobs"], TUNE_SEED, k),
+                        ],
+                        needs=config_needs(f["config"], TUNE_SEED, k),
+                        priority=3,
+                    )
+                )
+                first = [units[-1]["id"]]
             if f["tta"]:
                 src = out_of(f["tuning_cell"], TUNE_SEED, k)
-                units.append(tta_unit(f"4_{e}_tta_s0_f{k}", "4", final, src, e, TUNE_SEED, k))
+                units.append(
+                    tta_unit(f"4_{e}_tta_s0_f{k}", "4", final, src, e, TUNE_SEED, k, after=first)
+                )
             else:
                 link_cell(f["tuning_cell"], final, TUNE_SEED, k)
         for seed, k in CONFIRM:
@@ -899,6 +1025,7 @@ DECIDERS: dict[str, Callable[[dict[str, Any]], None]] = {
     "decide_1ab": decide_1ab,
     "decide_2": decide_2,
     "decide_2final": decide_2final,
+    "decide_2e": decide_2e,
     "decide_3": decide_3,
     "decide_3final": decide_3final,
     "decide_4": decide_4,
@@ -1259,6 +1386,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("plan", help="write step 1's units (idempotent)")
+    sub.add_parser("plan-2e", help="write step 2e's units, the longer length (idempotent)")
     sub.add_parser("status")
     kp = sub.add_parser("slurm-keeper", help="keep cluster workers queued while work is ready")
     kp.add_argument("--max", type=int, default=4)
@@ -1275,6 +1403,9 @@ def main(argv: list[str] | None = None) -> int:
     os.chdir(PROJ)
     if args.cmd == "plan":
         print(f"wrote {write_units(step1_units())} new units")
+        return 0
+    if args.cmd == "plan-2e":
+        print(f"wrote {write_units(step2e_units(read_decision('step2final')))} new units")
         return 0
     if args.cmd == "status":
         return status()

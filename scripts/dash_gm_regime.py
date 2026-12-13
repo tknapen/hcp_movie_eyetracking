@@ -148,7 +148,7 @@ def flat_table(d: dict[str, Any], prefix: str = "") -> list[tuple[str, str]]:
 
 
 def decisions_html() -> str:
-    names = ["step1ab", "step2", "step2final", "step3", "final", "step4"]
+    names = ["step1ab", "step2", "step2final", "step2e", "step3", "final", "step4"]
     out = []
     for n in names:
         d = decision(n)

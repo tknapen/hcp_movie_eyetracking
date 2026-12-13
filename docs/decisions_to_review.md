@@ -69,6 +69,21 @@ tol 5 ms. Plan-derived, not tuned to this data. **Reflect:** any you want revisi
 *Added on restart (2026-08-20), from the July production phase — details in
 `stageB_production.md`:*
 
+## ★★28. Regime step 2: train 4 passes; PA gets an 8-pass test (2026-12-13) — PI decided
+**Step 2's result** (`decisions/step2final.json`, inner-validation subjects, seed 0 folds 0–2):
+- Length is the lever; the higher peak (1.2e-4) is not. Both pipelines keep lr 6e-5 and train
+  4 passes. Against the incumbent: AP 0.827 vs 0.790 (+0.037, 24 of 24 subjects better), PA
+  0.718 vs 0.651 (+0.067, 31 of 32).
+- Each doubling buys about half the last: AP +0.013 (1 → 2 passes), +0.006 (2 → 4); PA +0.021,
+  +0.012. AP's validation curve was flat from 2.5 to 4 passes; PA's was still rising.
+- Pooled, then separate (2c) was dropped, but only its 1-pass version met the 4-pass winner.
+  At equal length it was ahead, so whether a pooled start helps is still open.
+
+**Decision.** AP stops at 4 passes. PA gets a test of 8 passes (step 2e): its stable run
+continues from the saved 4-pass state, and 8 passes are kept only if they beat 4 by the
+adoption rule. If they do, PA's step 4 runs at 8 passes, which roughly doubles its cost.
+Snellius is the option for that if the local GPUs are too slow (plan §4).
+
 ## ★★27. AP and PA are trained as two separate pipelines (2026-12-10) — PI decided
 **Decision.** Each phase-encoding direction gets its own model, its own training run, its own
 scores and its own verdict. AP and PA are two separate pipelines. A model pooled over both is no
