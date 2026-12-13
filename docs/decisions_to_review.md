@@ -84,6 +84,24 @@ continues from the saved 4-pass state, and 8 passes are kept only if they beat 4
 adoption rule. If they do, PA's step 4 runs at 8 passes, which roughly doubles its cost.
 Snellius is the option for that if the local GPUs are too slow (plan §4).
 
+**Outcome (2026-12-13 20:42; `decisions/step2e.json`, `step3.json`, `final.json`):**
+- 8 passes do not help PA: 0.7176 vs 0.7181 at 4 passes (−0.0006, 15 of 32 subjects better).
+  The stable run's validation curve kept rising, but after the cooldown the gain was gone.
+- Step 3 adopts nothing. Against the 4-pass winner:
+
+  | | AP | PA |
+  |---|---|---|
+  | Lighter augmentation | −0.0075 (4/24) | −0.0101 (13/32) |
+  | Weight decay to init | +0.0000 (11/24) | −0.0002 (16/32) |
+  | Drop lowest-tSNR quarter | — | −0.0065 (11/32) |
+  | Test-time augmentation | +0.0028 (24/24) | +0.0042 (31/32) |
+
+  Test-time augmentation helps nearly every subject, but by less than the bar (0.005 AP,
+  0.0057 PA).
+- The final configuration of both pipelines is the step-2 winner: WSD from the pretrained
+  weights, peak lr 6e-5, 4 passes and a 20 % cooldown, mixed16, with no knobs and no test-time
+  augmentation. Step 4 (confirmation folds and leave-one-movie-out) started at 20:42.
+
 ## ★★27. AP and PA are trained as two separate pipelines (2026-12-10) — PI decided
 **Decision.** Each phase-encoding direction gets its own model, its own training run, its own
 scores and its own verdict. AP and PA are two separate pipelines. A model pooled over both is no
