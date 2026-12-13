@@ -1116,14 +1116,50 @@ def blocked_by_process(u: dict[str, Any], ps: list[str]) -> bool:
     return bool(pat) and any(pat in line for line in ps)
 
 
-def ready(u: dict[str, Any], worker: str, slurm: bool, done: set[str], ps: list[str]) -> bool:
+def dead_units(units: list[dict[str, Any]], done: set[str]) -> set[str]:
+    """Train units that can never run: failed for good, or waiting on one that can never run,
+    through ``after`` or through a ``needs`` file that only such units make (their
+    ``done_if``). Without this a cooldown whose stable run failed would wait forever, and so
+    would every decide unit after it. A decide unit is never dead: it proceeds past these."""
+    makers: dict[str, list[str]] = {}
+    for u in units:
+        for f in u["done_if"]:
+            makers.setdefault(f, []).append(u["id"])
+    dead = {u["id"] for u in units if u["id"] not in done and failed_for_good(u["id"])}
+    grew = True
+    while grew:
+        grew = False
+        for u in units:
+            if u["id"] in dead or u["id"] in done or u["kind"] == "decide":
+                continue
+            stuck = any(a in dead for a in u["after"]) or any(
+                f in makers and all(m in dead for m in makers[f])
+                for f in u["needs"]
+                if not Path(f).exists()
+            )
+            if stuck:
+                dead.add(u["id"])
+                grew = True
+    return dead
+
+
+def ready(
+    u: dict[str, Any],
+    worker: str,
+    slurm: bool,
+    done: set[str],
+    ps: list[str],
+    dead: set[str] | None = None,
+) -> bool:
     if u["id"] in done or attempts(u) >= MAX_ATTEMPTS:
         return False
     if (u["local_only"] and slurm) or (u["pin"] and u["pin"] != worker):
         return False
-    # a decide unit also proceeds past units that failed for good; its decider copes
+    # a decide unit also proceeds past units that can never run; its decider copes
     gone = done | (
-        {a for a in u["after"] if failed_for_good(a)} if u["kind"] == "decide" else set()
+        {a for a in u["after"] if failed_for_good(a) or a in (dead or set())}
+        if u["kind"] == "decide"
+        else set()
     )
     if any(a not in gone for a in u["after"]):
         return False
@@ -1141,15 +1177,18 @@ def next_ready(worker: str, slurm: bool) -> dict[str, Any] | None:
     units = all_units()
     done = {u["id"] for u in units if is_done(u)}
     ps = ps_args()
+    dead = dead_units(units, done)
     for u in sorted(units, key=lambda x: (x["priority"], x["id"])):
-        if ready(u, worker, slurm, done, ps):
+        if ready(u, worker, slurm, done, ps, dead):
             return u
     return None
 
 
 def plan_finished() -> bool:
     units = all_units()
-    return bool(units) and all(is_done(u) or attempts(u) >= MAX_ATTEMPTS for u in units)
+    done = {u["id"] for u in units if is_done(u)}
+    dead = dead_units(units, done)
+    return bool(units) and all(u["id"] in done or u["id"] in dead for u in units)
 
 
 # ----------------------------------------------------------------------------- GPU use
@@ -1354,6 +1393,7 @@ def status() -> int:
     units = all_units()
     done = {u["id"] for u in units if is_done(u)}
     ps = ps_args()
+    dead = dead_units(units, done)
     rows = []
     for u in sorted(units, key=lambda x: (x["step"], x["id"])):
         age = claim_age(u["id"])
@@ -1361,6 +1401,8 @@ def status() -> int:
             st = "done"
         elif attempts(u) >= MAX_ATTEMPTS:
             st = "FAILED"
+        elif u["id"] in dead:
+            st = "BLOCKED (waits on a unit that failed for good)"
         elif age is not None and age < STALE_S:
             owner = json.loads((_p("claims", u["id"]) / "owner.json").read_text())
             st = f"running ({owner['worker']})"

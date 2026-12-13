@@ -394,3 +394,90 @@ def test_step4_retrains_the_tuning_cell_at_the_longer_length(root, tta):
     assert _flag(byid["4_AP_s1_f3"]["args"], "--decay-start") == "4p"
     assert _flag(byid["4_PA_lomo_final"]["args"], "--decay-start") == "8p"
     assert set(byid["decide_4"]["after"]) == set(byid) - {"decide_4"}
+
+
+def test_a_failed_stable_run_does_not_stall_the_decisions_after_it(root, tmp_path):
+    """A cooldown whose stable run failed for good can never run: the decide unit after it
+    proceeds (its decider copes), and the plan counts as finished."""
+    ck = tmp_path / "ckpt" / "8p" / "state.json"
+    s = rg.train_unit("s", "2e", "t_s", 0, [], done_if=[ck])
+    c = rg.train_unit("c", "2e", "t_c", 0, [], needs=[ck])
+    t = rg.train_unit("t", "4", "t_t", 0, [], after=["c"])
+    other = rg.train_unit("o", "4", "t_o", 0, [], needs=[tmp_path / "made_by_nobody"])
+    d = rg.decide_unit("d", "2", "decide_2e", ["c", "t"])
+    d2 = rg.decide_unit("d2", "3", "decide_3final", ["d"])
+    rg.write_units([s, c, t, other, d, d2])
+    assert rg.dead_units(rg.all_units(), set()) == set()
+    assert not rg.ready(d, "gpu1", False, set(), [], set())
+    rg.mark(s, "failed", {"attempts": rg.MAX_ATTEMPTS})
+    dead = rg.dead_units(rg.all_units(), set())
+    assert dead == {"s", "c", "t"}  # "o" only waits for a file; decide units are never dead
+    assert not rg.ready(d, "gpu1", False, set(), [])  # the old rule alone waited forever
+    assert rg.ready(d, "gpu1", False, set(), [], dead)
+    assert rg.next_ready("gpu1", False)["id"] == "d"
+    assert not rg.ready(d2, "gpu1", False, set(), [], dead)  # d itself still has to run
+    assert not rg.plan_finished()
+    for u in (d, d2):
+        rg.mark(u, "done", {})
+    (tmp_path / "made_by_nobody").write_text("")
+    rg.mark(other, "done", {})
+    assert rg.plan_finished()
+
+
+def test_dead_units_need_every_maker_of_a_file_to_have_failed(root, tmp_path):
+    f = tmp_path / "w.h5"
+    a = rg.train_unit("a", "4", "x", 0, [], done_if=[f])
+    b = rg.train_unit("b", "4", "y", 0, [], done_if=[f])
+    c = rg.train_unit("c", "4", "z", 0, [], needs=[f])
+    rg.mark(a, "failed", {"attempts": rg.MAX_ATTEMPTS})
+    assert rg.dead_units([a, b, c], set()) == {"a"}
+    rg.mark(b, "failed", {"attempts": rg.MAX_ATTEMPTS})
+    assert rg.dead_units([a, b, c], set()) == {"a", "b", "c"}
+
+
+def test_decide_2e_skips_a_winner_it_cannot_extend(root, monkeypatch):
+    rg.write_decision("step2final", _d2f(pa_kind="incumbent"))
+    monkeypatch.setattr(rg, "tuning_scores", lambda tag, e: pytest.fail("no scores needed"))
+    rg.decide_2e({})
+    assert rg.read_decision("step2e")["PA"]["adopt"] is False
+
+
+@pytest.mark.parametrize("combo_wins", [True, False])
+def test_decide_3final_under_8_passes_with_two_knobs(root, monkeypatch, combo_wins):
+    rg.write_decision("step2final", _d2f())
+    kv = {"tsnr": {"adopt": True, "mean_diff": 0.02}, "wd": {"adopt": True, "mean_diff": 0.01}}
+    rg.write_decision(
+        "step3",
+        {
+            "AP": {"adopted": [], "knobs": {}, "tta_adopted": False},
+            "PA": {"adopted": ["wd", "tsnr"], "knobs": kv, "tta_adopted": True},
+        },
+    )
+    rg.write_decision(
+        "step2e", {"PA": {"adopt": True, "length": "8p", "cell": "rg_2a_PA_p6e-5_c8p"}}
+    )
+    base = _scores(0.7, 0.0)
+    combo = _scores(0.7, 0.02) if combo_wins else base
+    monkeypatch.setattr(rg, "tuning_scores", lambda tag, e: combo if "combo" in tag else base)
+    monkeypatch.setattr(rg, "_noise", lambda e: {"sd": 0.01, "se": 0.002, "n": 20})
+    monkeypatch.setattr(rg, "step4_units", lambda fin: [])
+    rg.decide_3final({})
+    pa = rg.read_decision("final")["PA"]
+    assert pa["knobs"] == (["wd", "tsnr"] if combo_wins else ["tsnr"])
+    assert pa["config"]["length"] == "8p"
+    assert pa["tuning_cell"] == "rg_4_PA_tune"
+    assert pa["retrain_tuning_cell"] is True
+    assert pa["tta"] is True
+
+
+def test_decide_3final_keeps_4_passes_when_8_lose(root, monkeypatch):
+    rg.write_decision("step2final", _d2f())
+    rg.write_decision(
+        "step3", {e: {"adopted": [], "knobs": {}, "tta_adopted": False} for e in rg.ENCS}
+    )
+    rg.write_decision("step2e", {"PA": {"adopt": False, "length": "4p", "cell": "x"}})
+    monkeypatch.setattr(rg, "step4_units", lambda fin: [])
+    rg.decide_3final({})
+    pa = rg.read_decision("final")["PA"]
+    assert pa["config"]["length"] == "4p"
+    assert pa["tuning_cell"] == "rg_2a_PA_p6e-5_c4p"
