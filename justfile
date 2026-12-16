@@ -133,6 +133,11 @@ gm-combined *args="":
 gm-quality jobs="12":
     uv run python scripts/build_quality_report.py --jobs {{jobs}}
 
+# Every EyeLink quality check on one page (Stage A, conservative clean, quality report, TR grid)
+# -> dash_eyelink_qa.html; run gm-quality first if the cleaner changed
+eyelink-qa:
+    uv run python scripts/build_dash_eyelink_qa.py
+
 # In-scanner selection titrated to the offline experiment's precision (trace D) -> dash_gm_titrate.html
 gm-titrate:
     uv run python scripts/titrate_offline_target.py

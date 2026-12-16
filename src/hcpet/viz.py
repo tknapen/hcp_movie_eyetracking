@@ -755,9 +755,11 @@ def plot_step_hists(
     title: str = "",
     logx: bool = False,
     fmt: str = ".2f",
+    dashed: frozenset[str] = frozenset(),
 ) -> plt.Axes:
     """Overlaid step histograms, one per group, each median marked by a triangle above the
-    axes; the legend gives each group's n and median."""
+    axes; the legend gives each group's n and median. Groups named in ``dashed`` are drawn
+    dashed (a reference group, such as another rig)."""
     if ax is None:
         _, ax = plt.subplots(figsize=(5, 3), constrained_layout=True)
     for name, vals in values.items():
@@ -773,6 +775,7 @@ def plot_step_hists(
             histtype="step",
             color=col,
             lw=1.8,
+            ls="--" if name in dashed else "-",
             label=f"{name}: n = {v.size}, median {m:{fmt}}",
         )
         ax.plot(
