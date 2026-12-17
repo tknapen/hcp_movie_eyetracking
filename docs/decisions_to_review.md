@@ -69,6 +69,28 @@ tol 5 ms. Plan-derived, not tuned to this data. **Reflect:** any you want revisi
 *Added on restart (2026-08-20), from the July production phase — details in
 `stageB_production.md`:*
 
+## ★★29. Regime step 4: the final setup beats the median null and the pooled model on both pipelines (2026-12-17)
+Outer-test runs, seeds 0 and 1, content TRs, own-gaze r (median over runs;
+`decisions/step4.json`, `step4_run_scores.tsv`). Final setup: pretrained start, peak 6e-5,
+4 passes plus a 0.2× wind-down, no extra options. The last 9 runs went to Snellius (A100,
+17–97 min each) after the lab server's 2026-12-14 outage; outputs copied back without
+checkpoints.
+
+| | final | pooled (A_all_R_lr6e-5_mcsdc) | median null | final − null (both seeds, per run) | final − pooled |
+|---|---|---|---|---|---|
+| AP (68 subjects, 216 runs) | 0.835 | 0.779 | 0.686 | +0.140, p 6e-12 | +0.057, p 6e-12 |
+| PA (70 subjects, 210 runs) | 0.765 | 0.674 | 0.704 | +0.055, p 4e-5 | +0.085, p 2e-13 |
+
+- Both verdicts hold per seed and on the clean set (AP +0.148–0.150 vs null; PA +0.057–0.060).
+- **PA beats the median null for the first time** (stage 2 tied it).
+- **Leave one movie out (check, not gate): flagged on PA.** Trained without MOVIE2, the final
+  setup loses 0.039 on it vs 0.004 for the incumbent (rule: flag at ≥ 0.02 more). AP is
+  unflagged (0.040 vs 0.040). On the unseen movie the PA final still scores 0.722 vs the
+  incumbent's 0.702 and the null's 0.688 (15 subjects, fold 0 only).
+
+**Reflect:** accept the final setup for both pipelines? The PA flag says part of the PA gain is
+movie-specific; it rests on one fold of 15 subjects.
+
 ## ★★28. Regime step 2: train 4 passes; PA gets an 8-pass test (2026-12-13) — PI decided
 **Step 2's result** (`decisions/step2final.json`, inner-validation subjects, seed 0 folds 0–2):
 - Length is the lever; the higher peak (1.2e-4) is not. Both pipelines keep lr 6e-5 and train
