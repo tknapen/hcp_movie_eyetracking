@@ -126,7 +126,7 @@ fig3 = fig_html(f3)
 
 
 # ---------- sortable table ----------
-def fmt(v, n_dash_runs):
+def fmt(v, n_decimals):
     if v is None:
         return ""
     try:
@@ -134,7 +134,7 @@ def fmt(v, n_dash_runs):
             return ""
     except Exception:
         pass
-    return f"{v:.{n_dash_runs}f}"
+    return f"{v:.{n_decimals}f}"
 
 
 def tier_of(g, u):
@@ -170,8 +170,8 @@ for r in order.iter_rows(named=True):
         lk = '<span class="muted">–</span>'
         n_dash = 0
 
-    def td(val, n_dash_runs, cls=""):
-        txt = fmt(val, n_dash_runs)
+    def td(val, n_decimals, cls=""):
+        txt = fmt(val, n_decimals)
         sortv = "-1e9" if txt == "" else txt
         c = f' class="{cls}"' if cls else ""
         return f'<td{c} data-sort="{sortv}">{txt}</td>'
