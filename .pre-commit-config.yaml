@@ -1,4 +1,4 @@
-# Pre-commit hooks — see lab-conventions/03-code-quality.md
+# Pre-commit hooks — see lab-conventions/reference/code-quality.md
 # Install with: just hooks   (or: uv run pre-commit install)
 exclude: '^(lab-conventions/|lab-style/|notebooks/archive/|experiment/)'
 

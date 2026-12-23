@@ -30,7 +30,7 @@ dependencies = [
   "pydantic-settings>=2.5",
   "pyyaml>=6.0",
   "structlog>=24.4",
-  # --- runtime shape checks (lab-conventions/03-code-quality.md) ---
+  # --- runtime shape checks (lab-conventions/reference/code-quality.md) ---
   "jaxtyping>=0.2.34",
   "beartype>=0.19",
   # --- plotting ---
@@ -40,7 +40,7 @@ dependencies = [
 # deepMReye is NOT a runtime dependency of this package. It pins TF2/Keras and an
 # older Python that clash with the analysis stack, so it lives in its own pixi
 # environment / container and is invoked across a BIDS file boundary
-# (see [tool.pixi.feature.deepmreye] below and lab-conventions/09-when-to-deviate.md).
+# (see [tool.pixi.feature.deepmreye] below and lab-conventions/reference/when-to-deviate.md).
 
 [project.scripts]
 hcpet = "hcpet.cli:main"
@@ -81,7 +81,7 @@ pattern = "default-unprefixed"
 # prfpy = ["numpy"]
 
 # ---------------------------------------------------------------------------
-# Ruff — the only linter/formatter (lab-conventions/03-code-quality.md)
+# Ruff — the only linter/formatter (lab-conventions/reference/code-quality.md)
 # ---------------------------------------------------------------------------
 [tool.ruff]
 line-length = 100
@@ -95,7 +95,7 @@ extend-select = [
 ]
 # F722 (+F821): jaxtyping uses string shape annotations like Float[A, "*batch"], which
 # pyflakes misreads as malformed forward refs. Disabling them is the jaxtyping-recommended
-# tradeoff (lab-conventions/03-code-quality.md mandates jaxtyping).
+# tradeoff (lab-conventions/reference/code-quality.md mandates jaxtyping).
 ignore = ["E501", "F722", "F821"]
 
 [tool.ruff.lint.per-file-ignores]
@@ -103,7 +103,7 @@ ignore = ["E501", "F722", "F821"]
 "notebooks/*" = ["E402", "F401", "B018"]
 
 # ---------------------------------------------------------------------------
-# Pytest (lab-conventions/04-testing.md)
+# Pytest (lab-conventions/rules/testing.md)
 # ---------------------------------------------------------------------------
 [tool.pytest.ini_options]
 minversion = "8"
@@ -119,7 +119,7 @@ filterwarnings = [
 ]
 
 # ---------------------------------------------------------------------------
-# pixi — system / GPU deps (lab-conventions/01-environments.md)
+# pixi — system / GPU deps (lab-conventions/reference/environments.md)
 # One manifest, two environments: `default` (analysis) and `deepmreye` (GPU).
 # ---------------------------------------------------------------------------
 [tool.pixi.project]

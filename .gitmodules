@@ -1,0 +1,3 @@
+[submodule "lab-conventions"]
+	path = lab-conventions
+	url = https://github.com/tknapen/lab-conventions.git

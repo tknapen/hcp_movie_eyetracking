@@ -1,4 +1,4 @@
-# Snakemake entry point (lab-conventions/06-pipelines.md).
+# Snakemake entry point (lab-conventions/rules/pipelines.md).
 # Run: just pipeline-dry  /  just pipeline  /  just pipeline-slurm
 #
 # Pipeline outputs go to data/processed/ (derivatives). Stages A and C run in the

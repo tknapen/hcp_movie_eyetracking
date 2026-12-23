@@ -1,4 +1,4 @@
-# data/ — three tiers (lab-conventions/07-project-layout.md)
+# data/ — three tiers (lab-conventions/reference/project-layout.md)
 
 The subdirectories are **gitignored**; only this README is tracked. Create them on the
 server with `mkdir -p data/{raw,processed,generated}` (the README quickstart does this).

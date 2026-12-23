@@ -94,12 +94,13 @@ experiment/     PsychoPy/exptools2 offline acquisition code (Stage C)
 tests/          pytest (incl. the cross-cohort geometry round-trip guard)
 docs/           PLAN.md, data_dictionary.md
 data/{raw,processed,generated}/   raw read-only; all gitignored
-lab-conventions/ lab-style/        vendored snapshots (live repos at ~/code/)
+lab-conventions/                   git submodule (git submodule update --init)
+lab-style/                         vendored snapshot
 ```
 
 ## Conventions
 
-This repo follows the lab conventions and style (vendored in `lab-conventions/` and
+This repo follows the lab conventions and style (the `lab-conventions/` submodule and
 `lab-style/`; see [`CLAUDE.md`](CLAUDE.md)). uv + pixi for environments, `src/` layout,
 Snakemake pipelines, marimo notebooks, ruff + ty, `just` for commands.
 

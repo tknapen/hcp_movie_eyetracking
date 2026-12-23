@@ -11,7 +11,7 @@ We want per-subject, per-movie **eye-tracking traces** for the Human Connectome 
 
 This plan maps prerequisites, sequences the stages behind cheap go/no-go gates, and lands everything in the lab's standard tooling.
 
-**Authoritative references:** this project follows `lab-conventions/LAB_CONVENTIONS.md` and `lab-style/LAB_STYLE.md` (and every file they index). Where this plan and those files disagree, the convention/style files win; any deliberate deviation is named below with its reason.
+**Authoritative references:** this project follows `lab-conventions/CORE.md` (v3; index in `LAB_CONVENTIONS.md`) and `lab-style/LAB_STYLE.md`. Where this plan and those files disagree, the convention/style files win; any deliberate deviation is named below with its reason.
 
 ---
 
@@ -125,7 +125,7 @@ The deepest project risk is a silent x/y/sign/scale error propagating A→B→C�
 ## Stage B — deepMReye (`deepmreye.py`, isolated env/container)
 
 - **Input:** unprocessed VOLUME EPI (`{sj}/.../tfMRI_MOVIE{N}_{AP,PA}/..._tfMRI_MOVIE{N}_{dir}.nii.gz`). Rigid realign first (keep orbits, save 6-DOF for Stage D nuisance); **no** MNI warp (deepMReye does its own ANTs coreg).
-- **Preprocess:** `preprocess.get_masks()` → `preprocess.run_participant(..., as_pickle=True)` per run; **QC every `plot_subject_report`** (ANTs at 7T oblique is the fragile step — fall back to `_SBRef` moving image / hand-tuned transform). 
+- **Preprocess:** `preprocess.get_masks()` → `preprocess.run_participant(..., as_pickle=True)` per run; **QC every `plot_subject_report`** (ANTs at 7T oblique is the fragile step — fall back to `_SBRef` moving image / hand-tuned transform).
 - **Labels:** convert Stage-A GOOD traces (in **dva**, screen-centered) to deepMReye's `[n_TR, 10, 2]` (10 evenly-spaced sub-TR samples/TR; blink/loss → NaN, which the generators skip); `preprocess.save_data(..., center_labels=True)`.
 - **Train:** within-dataset **leave-subjects-out** (group = subject; runs stay together) via `data_generator.create_leaveoneout_generators` (or 5-fold `create_cv_generators`); `train.train_model` with `model_opts.get_opts()` defaults (`inner_timesteps=10`, `lr=2e-5`, 25 epochs). Run **pretrained weights** (`osf.io/mrhk9`) first as a free baseline; from-scratch/fine-tune is the principal pipeline. Report a **learning curve** (accuracy vs #training subjects) given the possibly small A+ pool.
 - **Predict + uncertainty:** held-out fold for GOOD subjects (never own fold); ensemble of folds for no-EyeLink subjects; keep the per-TR **predicted-error (PE)** as the confidence channel. Output `*_recording-deepmreye_physio.tsv.gz` (+ uncertainty) at 1 Hz.

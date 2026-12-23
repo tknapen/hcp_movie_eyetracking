@@ -1,4 +1,4 @@
-# justfile — see lab-conventions/08-commands.md
+# justfile — see lab-conventions/reference/commands.md
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 default:
@@ -57,6 +57,29 @@ pipeline cores="8":
 
 pipeline-slurm jobs="50":
     uv run snakemake --executor slurm --jobs {{jobs}} --workflow-profile workflow/profiles/slurm
+
+# --- doing science -------------------------------------------------------
+
+# Append a stamped decision-log entry for an analysis (see the logging-decisions skill)
+log analysis:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    f="docs/notes/{{analysis}}.log.md"
+    mkdir -p "$(dirname "$f")"
+    {
+      echo ""
+      echo "## $(date -u +%Y-%m-%d) · commit $(git rev-parse --short HEAD) · exploratory"
+      echo ""
+      echo "**Question.** "
+      echo "**Expectation.** (gate tier: 1–3 sentences — what the run is for, what would change the reading; written before the run)"
+      echo "**Decision.** "
+      echo "**Alternatives considered.** "
+      echo "**Why.** "
+      echo "**Ruled out.** "
+      echo "**Open questions.** "
+      echo "**Status.** Candidate reading: …  (the call is the user's)"
+    } >> "$f"
+    "${EDITOR:-nano}" "$f"
 
 # --- maintenance ---------------------------------------------------------
 

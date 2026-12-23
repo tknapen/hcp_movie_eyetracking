@@ -8,32 +8,37 @@ encoding/decoding).
 
 ## Lab conventions
 
-Follow `lab-conventions/LAB_CONVENTIONS.md` and every file it indexes:
+@lab-conventions/CORE.md
 
-- `lab-conventions/00-principles.md` — the non-negotiables
-- `lab-conventions/01-environments.md` — uv + pixi
-- `lab-conventions/02-packaging.md` — `pyproject.toml` shape
-- `lab-conventions/03-code-quality.md` — ruff, ty/pyrefly, jaxtyping
-- `lab-conventions/04-testing.md` — pytest, hypothesis
-- `lab-conventions/05-notebooks.md` — marimo, thin-notebook rule
-- `lab-conventions/06-pipelines.md` — Snakemake, containers
-- `lab-conventions/07-project-layout.md` — directory tree, data tiers
-- `lab-conventions/08-commands.md` — the `justfile`
-- `lab-conventions/09-when-to-deviate.md` — explicit exceptions
-- `lab-conventions/10-release.md` — read only when releasing
+The core above is always loaded. Do **not** read the rest of `lab-conventions/` up
+front: skills fire when relevant, `.claude/rules/lab/` loads per path, and
+`lab-conventions/reference/` is read on demand (component map in CORE.md).
+
+`lab-conventions/` is a **git submodule** pinned to a tag (v3.0.4 since 2026-12-23). After
+cloning: `git submodule update --init`. To update: check out the new tag in the submodule,
+run `./lab-conventions/deploy.sh`, commit the pin.
 
 ## Lab style
 
 Follow `lab-style/LAB_STYLE.md` and every file it indexes (`00-philosophy` …
-`08-aspirational`).
+`08-aspirational`). `lab-style/` is a **committed snapshot** (see `lab-style/.vendored-from`).
+Where it cites numbered `lab-conventions/NN-*.md` files, use the old→new map in
+`lab-conventions/LAB_CONVENTIONS.md`.
 
-> `lab-conventions/` and `lab-style/` here are **committed snapshots** for
-> clone-and-run portability. The live, independently-versioned repos are at
-> `~/code/lab-conventions` and `~/code/lab-style` (see each dir's
-> `.vendored-from`). Re-vendor from there to update.
+## Inference regime
 
-When uncertain, the convention and style files are authoritative. Anything below
-this line is a project-specific override and must name the rule it overrides and why.
+**Regime B — population-level** (PI, 2026-12-23): group inference is primary, with
+multiple-comparison control over the tested family. The subject is the unit of inference
+(runs are nested in subjects); models are scored on held-out subjects.
+
+## Project-specific overrides
+
+Each names the lab rule it overrides and why.
+
+- **`persisting-data`: no `.npy`/`.npz`/pickle for derived data** (PI, 2026-12-23). The files
+  listed in `tests/test_data_formats.py` may keep writing those formats: the finished
+  training results and deepMReye's own box format (pickle) depend on them. All **new** code
+  writes netCDF or parquet. Migrating a file means removing it from that list.
 
 ## Project-specific context
 
@@ -103,6 +108,8 @@ analysis stack. Run it across a BIDS file boundary:
 
 - `just sync` — set up the environment from lockfiles
 - `just check` — run all quality gates (lint, typecheck, test, marimo)
+- `just log <analysis>` — append a decision-log entry to `docs/notes/<analysis>.log.md`
+  (entries up to ★★29 are in `docs/decisions_to_review.md`)
 - `just gate0-summary` — Gate-0 usability triage (uses HCPET_HCP_RAW_ROOT from .env)
 - `just gate0-fov` — Gate-0 eyeball-FOV bounding-box check on MOVIE EPIs
 - `just pipeline-dry` / `just pipeline` — Snakemake DAG
@@ -124,6 +131,6 @@ analysis stack. Run it across a BIDS file boundary:
 
 - Do not write to `data/raw/`.
 - Do not commit anything from `data/`, `results/`, or `logs/`.
-- Do not edit the vendored `lab-conventions/` or `lab-style/` here (edit `~/code/...`).
+- Do not edit `lab-conventions/` or `lab-style/` here; change them upstream (live clones: `~/projects/lab-conventions`, `~/projects/lab-style`).
 - Do not push to `main`; branch + PR.
 - Do not run `git rebase`/`git reset --hard`/`git push --force` on shared branches.

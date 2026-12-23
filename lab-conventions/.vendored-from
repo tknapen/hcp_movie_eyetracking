@@ -1,5 +1,0 @@
-Vendored copy of lab-conventions
-Source: git@github.com:tknapen/lab-conventions.git
-Vendored from commit: 4162372949d439b9e5b7682db2648e43d1d46f87
-Note: this is a committed snapshot for clone-and-run. The live repo lives at ~/code/lab-conventions.
-To update: re-vendor from the live repo, or convert to a submodule once pushed.

@@ -18,7 +18,7 @@ htmlcov/
 .ipynb_checkpoints/
 .marimo.toml
 
-# --- data tiers (never commit; see lab-conventions/07-project-layout.md) ---
+# --- data tiers (never commit; see lab-conventions/reference/project-layout.md) ---
 data/raw/
 data/processed/
 data/generated/

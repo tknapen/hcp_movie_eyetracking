@@ -1,4 +1,4 @@
-# SLURM workflow profile (lab-conventions/06-pipelines.md). Tune to the lab cluster.
+# SLURM workflow profile (lab-conventions/rules/pipelines.md). Tune to the lab cluster.
 # Used by: just pipeline-slurm  (snakemake --executor slurm --workflow-profile ...)
 
 executor: slurm

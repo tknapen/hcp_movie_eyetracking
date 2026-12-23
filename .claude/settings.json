@@ -14,7 +14,8 @@
       "Bash(edf2asc:*)",
       "Bash(git status)",
       "Bash(git diff *)",
-      "Bash(git log *)"
+      "Bash(git log *)",
+      "Bash(pyrefly:*)"
     ],
     "deny": [
       "Read(./data/raw/**)",
@@ -36,7 +37,23 @@
       "Bash(git push * main*)",
       "Bash(git push *:main*)",
       "Bash(git rebase *)",
-      "Bash(git reset --hard *)"
+      "Bash(git reset --hard *)",
+      "Edit(./data/raw/**)",
+      "Edit(./uv.lock)",
+      "Edit(./pixi.lock)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/lab-conventions/templates/hooks/block_protected_writes.py\""
+          }
+        ]
+      }
     ]
   }
 }
