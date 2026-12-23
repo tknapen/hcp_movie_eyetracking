@@ -37,7 +37,11 @@ def _fig_html(fig):
     b = io.BytesIO()
     fig.savefig(b, format="png", dpi=110, bbox_inches="tight")
     plt.close(fig)
-    return '<img style="max-width:100%" src="data:image/png;base64,' + base64.b64encode(b.getvalue()).decode() + '"/>'
+    return (
+        '<img style="max-width:100%" src="data:image/png;base64,'
+        + base64.b64encode(b.getvalue()).decode()
+        + '"/>'
+    )
 
 
 def main() -> int:
@@ -58,7 +62,12 @@ def main() -> int:
         n = min(pred.shape[0], N_TR)
         px, py = np.full(N_TR, np.nan), np.full(N_TR, np.nan)
         px[:n], py[:n] = pred[:n, 0], pred[:n, 1]
-        rec = {"subject": subj, "role": rl, "r_cbar_x": _r(px, cx, content), "r_cbar_y": _r(py, cy, content)}
+        rec = {
+            "subject": subj,
+            "role": rl,
+            "r_cbar_x": _r(px, cx, content),
+            "r_cbar_y": _r(py, cy, content),
+        }
         if rl == "heldout_good":
             lab = np.load(PROD / f"{subj}_MOVIE2.labels.npy")
             a = np.nanmedian(lab, axis=1)
@@ -86,7 +95,7 @@ def main() -> int:
     # bar chart: pred-vs-Cbar r per subject, grouped
     fig, ax = plt.subplots(figsize=(11, 4))
     allrows = df.sort(["role", "subject"]).to_dicts()
-    labels = [f"{r['subject']}\n{'HO' if r['role']=='heldout_good' else 'SALV'}" for r in allrows]
+    labels = [f"{r['subject']}\n{'HO' if r['role'] == 'heldout_good' else 'SALV'}" for r in allrows]
     vals = [np.nanmean([r["r_cbar_x"], r["r_cbar_y"]]) for r in allrows]
     colors = ["#1f77b4" if r["role"] == "heldout_good" else "#d62728" for r in allrows]
     ax.bar(range(len(vals)), vals, color=colors)
@@ -95,7 +104,9 @@ def main() -> int:
     ax.set_xticks(range(len(labels)))
     ax.set_xticklabels(labels, fontsize=6)
     ax.set_ylabel("deepMReye pred vs offline C̄  (mean r_x,r_y)")
-    ax.set_title("Salvage test: trained-deepMReye gaze vs the offline normative (blue=held-out GOOD, red=no-EyeLink)")
+    ax.set_title(
+        "Salvage test: trained-deepMReye gaze vs the offline normative (blue=held-out GOOD, red=no-EyeLink)"
+    )
     ax.legend(fontsize=8)
     bar_html = _fig_html(fig)
 
@@ -127,7 +138,9 @@ normative C̄ (the calibrated "where people look" reference; the A+-vs-C̄ ceili
 for subjects with no in-scanner EyeLink — answering the end question directly. Numbers per subject in
 data/generated/stageB_prod/validation.csv.</p></body></html>"""
     Path("results/dashboard/dash_salvage.html").write_text(html)
-    print(f"salvage vs C̄ mean r = {salv_cbar:.3f} | held-out GOOD vs C̄ = {ho_cbar:.3f} | vs A+ = {ho_aplus:.3f} | ceiling = {ceil:.3f}")
+    print(
+        f"salvage vs C̄ mean r = {salv_cbar:.3f} | held-out GOOD vs C̄ = {ho_cbar:.3f} | vs A+ = {ho_aplus:.3f} | ceiling = {ceil:.3f}"
+    )
     print("-> results/dashboard/dash_salvage.html")
     return 0
 

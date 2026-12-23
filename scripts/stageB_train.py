@@ -94,7 +94,9 @@ def main() -> int:
     # create_cv_generators returns ONE 8-tuple fold-bundle per CV; num_cvs=n => leave-one-
     # subject-out. Train a model per fold and score its held-out subject.
     folds = data_generator.create_cv_generators(f"{DATASET}/", num_cvs=n)
-    print(f"\n=== GO/NO-GO #2 ({mode}): leave-one-subject-out over {len(folds)} folds ===", flush=True)
+    print(
+        f"\n=== GO/NO-GO #2 ({mode}): leave-one-subject-out over {len(folds)} folds ===", flush=True
+    )
     for i, fold in enumerate(folds):
         held_out = fold[3]  # single_testing_names
         # fine-tune: pass a pretrained-initialised model into train_model via `models=`.
@@ -104,9 +106,7 @@ def main() -> int:
         _model, model_inference = train.train_model(
             dataset="hcpet_smoke", generators=fold, opts=opts, models=models, verbose=0
         )
-        _evaluation, scores = train.evaluate_model(
-            "hcpet_smoke", model_inference, fold, verbose=1
-        )
+        _evaluation, scores = train.evaluate_model("hcpet_smoke", model_inference, fold, verbose=1)
         print(f"\n--- fold {i + 1}/{len(folds)} held-out {held_out} ---", flush=True)
         print(scores, flush=True)
         # release GPU memory between folds (sequential model builds otherwise OOM)

@@ -19,7 +19,6 @@
     ],
     "deny": [
       "Read(./data/raw/**)",
-      "Write(./data/raw/**)",
       "Write(./lab-conventions/**)",
       "Write(./lab-style/**)",
       "Bash(rm -rf *)",

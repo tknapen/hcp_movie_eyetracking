@@ -9,15 +9,16 @@ panels per the brief:
       VALIDATION TRs, per movie -- clips should run ~5-6x faster than rest, the
       empirical confirmation that the cut aligns with where the eyes move.
 """
+
 from __future__ import annotations
 
 import base64
 import io
 from pathlib import Path
 
-import matplotlib
+import matplotlib as mpl
 
-matplotlib.use("Agg")
+mpl.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
@@ -25,7 +26,9 @@ from matplotlib.patches import Patch
 
 import hcpet.segments as seg
 
-ROOT = Path("/net/sys/pvsst000/data/FGB-CognitivePsychology-Knapen/tkn219/projects/hcp_movie_eyetracking")
+ROOT = Path(
+    "/net/sys/pvsst000/data/FGB-CognitivePsychology-Knapen/tkn219/projects/hcp_movie_eyetracking"
+)
 OUT = ROOT / "results/dashboard/dash_segments.html"
 
 MOVIES = [1, 2, 3, 4]
@@ -41,7 +44,11 @@ def fig_html(fig):
     b = io.BytesIO()
     fig.savefig(b, format="png", dpi=110, bbox_inches="tight")
     plt.close(fig)
-    return '<img style="max-width:100%" src="data:image/png;base64,' + base64.b64encode(b.getvalue()).decode() + '"/>'
+    return (
+        '<img style="max-width:100%" src="data:image/png;base64,'
+        + base64.b64encode(b.getvalue()).decode()
+        + '"/>'
+    )
 
 
 def category(segment: str) -> str:
@@ -61,11 +68,10 @@ def load(movie: int) -> pl.DataFrame:
     y = df["gaze_y_dva"].to_numpy()
     speed = np.full(x.shape, np.nan)
     speed[1:] = np.hypot(np.diff(x), np.diff(y))
-    df = df.with_columns(
+    return df.with_columns(
         pl.Series("speed", speed),
         pl.Series("category", [category(s) for s in df["segment"].to_list()]),
     )
-    return df
 
 
 def n_clips(df: pl.DataFrame) -> int:
@@ -85,17 +91,17 @@ data = {m: load(m) for m in MOVIES}
 # ---- panel 1: timeline strips ---------------------------------------------
 fig1, axes = plt.subplots(len(MOVIES), 1, figsize=(11, 5.2), constrained_layout=True)
 all_clip_max = max(n_clips(data[m]) for m in MOVIES)
-for ax, m in zip(axes, MOVIES):
+for ax, m in zip(axes, MOVIES, strict=True):
     df = data[m]
     segs = df["segment"].to_list()
     clip_idx = df["clip_index"].to_list()
     colors = np.zeros((1, len(segs), 3))
     nc = n_clips(df)
-    for i, (s, k) in enumerate(zip(segs, clip_idx)):
+    for i, (s, k) in enumerate(zip(segs, clip_idx, strict=True)):
         if s == "rest":
-            rgb = matplotlib.colors.to_rgb(C_REST)
+            rgb = mpl.colors.to_rgb(C_REST)
         elif s == "validation_clip":
-            rgb = matplotlib.colors.to_rgb(C_VALID)
+            rgb = mpl.colors.to_rgb(C_VALID)
         else:
             rgb = clip_color(int(k), nc)[:3]
         colors[0, i, :] = rgb
@@ -106,11 +112,18 @@ for ax, m in zip(axes, MOVIES):
     ax.set_title(f"{N_TR[m]} TRs  |  {nc} clips + 1 validation", fontsize=8, loc="left", pad=2)
 axes[-1].set_xlabel("TR (= seconds, 1 Hz grid)")
 legend = [Patch(facecolor=C_REST, label="rest")]
-for k in range(all_clip_max):
-    legend.append(Patch(facecolor=clip_color(k, all_clip_max), label=f"clip_{k}"))
+legend.extend(
+    Patch(facecolor=clip_color(k, all_clip_max), label=f"clip_{k}") for k in range(all_clip_max)
+)
 legend.append(Patch(facecolor=C_VALID, label="validation_clip"))
-fig1.legend(handles=legend, loc="lower center", ncol=len(legend), fontsize=8,
-            bbox_to_anchor=(0.5, -0.06), frameon=False)
+fig1.legend(
+    handles=legend,
+    loc="lower center",
+    ncol=len(legend),
+    fontsize=8,
+    bbox_to_anchor=(0.5, -0.06),
+    frameon=False,
+)
 fig1.suptitle("Per-TR segment timeline from the cut list (decision #5)", fontsize=12, y=1.03)
 strip_html = fig_html(fig1)
 
@@ -136,8 +149,16 @@ for j, c in enumerate(cats):
     ax.bar(x + (j - 1) * w, vals, w, label=c, color=cat_colors[c], edgecolor="#333", linewidth=0.5)
 for i, m in enumerate(MOVIES):
     top = max(means[m].values())
-    ax.text(x[i], top * 1.04, f"clip/rest\n{ratios[m]:.1f}x", ha="center", va="bottom",
-            fontsize=9, fontweight="bold", color="#222")
+    ax.text(
+        x[i],
+        top * 1.04,
+        f"clip/rest\n{ratios[m]:.1f}x",
+        ha="center",
+        va="bottom",
+        fontsize=9,
+        fontweight="bold",
+        color="#222",
+    )
 ax.set_xticks(x)
 ax.set_xticklabels([f"MOVIE{m}" for m in MOVIES])
 ax.set_ylabel("mean group-median gaze speed  (dva / s)")
@@ -217,6 +238,8 @@ OUT.write_text(html)
 size = OUT.stat().st_size
 print(f"WROTE {OUT}  ({size} bytes)")
 for m in MOVIES:
-    print(f"  MOVIE{m}: clip/rest={ratios[m]:.2f}x  rest={means[m]['REST']:.3f} "
-          f"clip={means[m]['CLIP']:.3f} valid={means[m]['VALIDATION']:.3f} dva/s")
+    print(
+        f"  MOVIE{m}: clip/rest={ratios[m]:.2f}x  rest={means[m]['REST']:.3f} "
+        f"clip={means[m]['CLIP']:.3f} valid={means[m]['VALIDATION']:.3f} dva/s"
+    )
 assert size > 2048, "HTML too small"

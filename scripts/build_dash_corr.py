@@ -1,33 +1,47 @@
 #!/usr/bin/env python
+# ruff: noqa: RUF001  (the page text uses typographic minus, times and dashes)
 """Build the CORR-TO-NORMATIVE dashboard (informs decision #4)."""
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import io, base64, os
-import polars as pl
-import numpy as np
 
-ROOT = "/net/sys/pvsst000/data/FGB-CognitivePsychology-Knapen/tkn219/projects/hcp_movie_eyetracking"
-OUT = os.path.join(ROOT, "results/dashboard/dash_corr.html")
+import matplotlib as mpl
+
+mpl.use("Agg")
+import base64
+import io
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import polars as pl
+
+ROOT = Path(
+    "/net/sys/pvsst000/data/FGB-CognitivePsychology-Knapen/tkn219/projects/hcp_movie_eyetracking"
+)
+OUT = ROOT / "results/dashboard/dash_corr.html"
 
 
 def fig_html(fig):
     b = io.BytesIO()
     fig.savefig(b, format="png", dpi=110, bbox_inches="tight")
     plt.close(fig)
-    return ('<img style="max-width:100%" src="data:image/png;base64,'
-            + base64.b64encode(b.getvalue()).decode() + '"/>')
+    return (
+        '<img style="max-width:100%" src="data:image/png;base64,'
+        + base64.b64encode(b.getvalue()).decode()
+        + '"/>'
+    )
 
 
-df = pl.read_csv(os.path.join(ROOT, "data/generated/usability_table.tsv"),
-                 separator="\t", null_values=["", "NaN", "nan"])
+df = pl.read_csv(
+    ROOT / "data/generated/usability_table.tsv",
+    separator="\t",
+    null_values=["", "NaN", "nan"],
+)
 
 # Basic gates + finite corr (decision #4 operates on this pool)
 g = df.filter(
     (pl.col("valid_fraction") >= 0.70)
     & (pl.col("on_screen_fraction") >= 0.85)
     & (pl.col("interpolated_fraction") <= 0.30)
-    & (pl.col("clock_ok") == True)
+    & pl.col("clock_ok")
     & pl.col("corr_to_normative_x").is_finite()
     & pl.col("corr_to_normative_y").is_finite()
 )
@@ -38,8 +52,8 @@ tier = g["tier"].to_numpy()
 n_gated = g.height
 med_x = float(np.median(cx))
 med_y = float(np.median(cy))
-n_xlim = int(((cx >= 0.5) & (cy < 0.5)).sum())   # x ok, y limits (recoverable)
-n_ylim = int(((cx < 0.5) & (cy >= 0.5)).sum())   # y ok, x limits
+n_xlim = int(((cx >= 0.5) & (cy < 0.5)).sum())  # x ok, y limits (recoverable)
+n_ylim = int(((cx < 0.5) & (cy >= 0.5)).sum())  # y ok, x limits
 n_good = int(((cx >= 0.5) & (cy >= 0.5)).sum())
 
 # ---- Figure 1: overlaid histograms of corr_x and corr_y ----
@@ -62,8 +76,15 @@ colmap = {"good": "#2ca02c", "usable_with_care": "#ff7f0e", "unusable": "#7f7f7f
 for t in ["unusable", "usable_with_care", "good"]:
     m = tier == t
     if m.any():
-        ax.scatter(cx[m], cy[m], s=22, alpha=0.8, c=colmap[t],
-                   label=f"{t} (n={int(m.sum())})", edgecolors="none")
+        ax.scatter(
+            cx[m],
+            cy[m],
+            s=22,
+            alpha=0.8,
+            c=colmap[t],
+            label=f"{t} (n={int(m.sum())})",
+            edgecolors="none",
+        )
 ax.axvline(0.50, color="k", ls="--", lw=1.2)
 ax.axhline(0.50, color="k", ls="--", lw=1.2)
 ax.plot([-1, 1], [-1, 1], color="0.6", ls=":", lw=1)
@@ -85,10 +106,17 @@ ax.plot(ts, relaxy, color="#2ca02c", lw=2, label="x≥t & y≥t−0.1 (relaxed-y
 ax.axvline(0.50, color="k", ls="--", lw=1.2)
 i50 = int(np.argmin(np.abs(ts - 0.50)))
 ax.scatter([0.50, 0.50], [both[i50], relaxy[i50]], color="k", zorder=5)
-ax.annotate(f"{both[i50]}", (0.50, both[i50]), textcoords="offset points",
-            xytext=(6, 4), fontsize=9)
-ax.annotate(f"{relaxy[i50]}  (+{relaxy[i50]-both[i50]})", (0.50, relaxy[i50]),
-            textcoords="offset points", xytext=(6, 4), fontsize=9, color="#2ca02c")
+ax.annotate(
+    f"{both[i50]}", (0.50, both[i50]), textcoords="offset points", xytext=(6, 4), fontsize=9
+)
+ax.annotate(
+    f"{relaxy[i50]}  (+{relaxy[i50] - both[i50]})",
+    (0.50, relaxy[i50]),
+    textcoords="offset points",
+    xytext=(6, 4),
+    fontsize=9,
+    color="#2ca02c",
+)
 ax.set_xlabel("correlation threshold t")
 ax.set_ylabel("number of GOOD runs")
 ax.set_title("Sensitivity of the GOOD pool to the corr threshold")
@@ -120,7 +148,7 @@ a lower bar.</p>
 
 <div class="fig">{hist_html}</div>
 <p>Both distributions are left-shifted but the <b>red corr_y mass sits left of corr_x</b>:
-the median gap is {med_x-med_y:.2f}, so the vertical axis is what pushes runs below 0.50.</p>
+the median gap is {med_x - med_y:.2f}, so the vertical axis is what pushes runs below 0.50.</p>
 
 <div class="fig">{scatter_html}</div>
 <p>Every borderline run lives in the lower-right quadrant (x&ge;0.5, y&lt;0.5): all
@@ -129,22 +157,23 @@ alone &mdash; failure is one-sided.</p>
 
 <div class="fig">{sens_html}</div>
 <p>At t=0.50 a relaxed-y policy (y&ge;0.40) recovers <b>+{recover}</b> runs
-({n_good}&rarr;{n_good+recover}); because no run is x-limited, this gain is purely the
+({n_good}&rarr;{n_good + recover}); because no run is x-limited, this gain is purely the
 y-limited band and adds no x-failing runs.</p>
 
 <p><b>Takeaway.</b> Vertical correlation is systematically lower (median {med_y:.2f} vs
-{med_x:.2f}, a {med_x-med_y:.2f} gap) and is the sole reason any gate-passing run misses GOOD:
+{med_x:.2f}, a {med_x - med_y:.2f} gap) and is the sole reason any gate-passing run misses GOOD:
 {n_xlim} runs clear x but fail y, zero fail x alone. Dropping the y bar to 0.40 (x kept at
 0.50) recovers all {recover} of them with no x-quality cost &mdash; supporting an asymmetric
 threshold for the noisier vertical axis.</p>
 </body></html>"""
 
-os.makedirs(os.path.dirname(OUT), exist_ok=True)
-with open(OUT, "w") as f:
-    f.write(html)
+OUT.parent.mkdir(parents=True, exist_ok=True)
+OUT.write_text(html)
 
-sz = os.path.getsize(OUT)
+sz = OUT.stat().st_size
 print(f"WROTE {OUT} ({sz} bytes)")
-print(f"n_gated={n_gated} med_x={med_x:.3f} med_y={med_y:.3f} good={n_good} "
-      f"y_limited(x>=.5&y<.5)={n_xlim} recover@0.50={recover}")
-assert os.path.exists(OUT) and sz > 2048, "output missing or too small"
+print(
+    f"n_gated={n_gated} med_x={med_x:.3f} med_y={med_y:.3f} good={n_good} "
+    f"y_limited(x>=.5&y<.5)={n_xlim} recover@0.50={recover}"
+)
+assert OUT.exists() and sz > 2048, "output missing or too small"

@@ -1,44 +1,55 @@
 #!/usr/bin/env python
+# ruff: noqa: RUF001  (the page text uses typographic minus, times and dashes)
 """Build the flagship SUBJECT OVERVIEW dashboard (self-contained HTML)."""
-import os, io, glob, base64, html
-import matplotlib
-matplotlib.use("Agg")
+
+import base64
+import html
+import io
+from pathlib import Path
+
+import matplotlib as mpl
+
+mpl.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 
-ROOT = "/net/sys/pvsst000/data/FGB-CognitivePsychology-Knapen/tkn219/projects/hcp_movie_eyetracking"
-DASH = os.path.join(ROOT, "results", "dashboard")
-OUT = os.path.join(DASH, "overview.html")
+ROOT = Path(
+    "/net/sys/pvsst000/data/FGB-CognitivePsychology-Knapen/tkn219/projects/hcp_movie_eyetracking"
+)
+DASH = ROOT / "results" / "dashboard"
+OUT = DASH / "overview.html"
 
 
 def fig_html(fig):
     b = io.BytesIO()
     fig.savefig(b, format="png", dpi=110, bbox_inches="tight")
     plt.close(fig)
-    return ('<img style="max-width:100%" src="data:image/png;base64,'
-            + base64.b64encode(b.getvalue()).decode() + '"/>')
+    return (
+        '<img style="max-width:100%" src="data:image/png;base64,'
+        + base64.b64encode(b.getvalue()).decode()
+        + '"/>'
+    )
 
 
 # ---------- load ----------
-sub = pl.read_csv(os.path.join(DASH, "subject_overview.csv"))
-run = pl.read_csv(os.path.join(DASH, "run_table.csv"))
+sub = pl.read_csv(DASH / "subject_overview.csv")
+run = pl.read_csv(DASH / "run_table.csv")
 
 # report file index: (subject, movie) -> basename
 reports = {}
-for f in glob.glob(os.path.join(DASH, "reports", "report_*.html")):
-    base = os.path.basename(f)
+for f in (DASH / "reports").glob("report_*.html"):
+    base = f.name
     parts = base[:-5].split("_")  # report, subj, 7T, tfMRI, MOVIEx, dir
     reports[(parts[1], parts[4])] = base
 
 # per-subject eyeball dashboard links (relative to overview.html)
 links = {}
-ed = run.filter(pl.col("eyeball_dash") == True).select(["subject", "movie"])
+ed = run.filter(pl.col("eyeball_dash")).select(["subject", "movie"])
 for r in ed.sort(["subject", "movie"]).iter_rows(named=True):
     key = (str(r["subject"]), r["movie"])
     if key in reports:
-        links.setdefault(str(r["subject"]), []).append(
-            (r["movie"], "reports/" + reports[key]))
+        links.setdefault(str(r["subject"]), []).append((r["movie"], "reports/" + reports[key]))
 
 # numpy views
 n_good = sub["n_good"].to_numpy()
@@ -51,7 +62,7 @@ n_subj = sub.height
 n_run = run.height
 n_with_good = int((n_good >= 1).sum())
 n_eyeball_subj = len(links)
-n_eyeball_runs = int(run.filter(pl.col("eyeball_dash") == True).height)
+n_eyeball_runs = int(run.filter(pl.col("eyeball_dash")).height)
 med_cx = float(np.nanmedian(corr_x))
 med_cy = float(np.nanmedian(corr_y))
 
@@ -63,7 +74,7 @@ f1, a1 = plt.subplots(figsize=(5.2, 3.4))
 vals, counts = np.unique(n_good, return_counts=True)
 bars = a1.bar(vals, counts, color="#37474f", edgecolor="white")
 bars[0].set_color(RED)  # n_good == 0
-for b, c in zip(bars, counts):
+for b, c in zip(bars, counts, strict=True):
     a1.text(b.get_x() + b.get_width() / 2, c + 1, str(c), ha="center", fontsize=9)
 a1.set_xlabel("# GOOD runs per subject")
 a1.set_ylabel("# subjects")
@@ -74,26 +85,38 @@ fig1 = fig_html(f1)
 
 # (2) scatter mean_eyefrac vs corr_y colored by n_good
 f2, a2 = plt.subplots(figsize=(5.6, 3.8))
-sc = a2.scatter(mean_eyefrac, corr_y, c=n_good, cmap="viridis",
-                s=34, edgecolor="k", linewidth=0.3, vmin=0, vmax=4)
+sc = a2.scatter(
+    mean_eyefrac,
+    corr_y,
+    c=n_good,
+    cmap="viridis",
+    s=34,
+    edgecolor="k",
+    linewidth=0.3,
+    vmin=0,
+    vmax=4,
+)
 a2.axhline(0.5, color=RED, ls="--", lw=1)
 a2.text(a2.get_xlim()[0], 0.51, " corr_y = 0.50 GOOD gate", color=RED, fontsize=8, va="bottom")
 a2.set_xlabel("mean eye-fraction across runs (%)")
 a2.set_ylabel("corr_y (gaze vs normative, vertical)")
 a2.set_title("Eye-track presence vs vertical normative agreement")
-cb = f2.colorbar(sc, ax=a2); cb.set_label("# good runs")
+cb = f2.colorbar(sc, ax=a2)
+cb.set_label("# good runs")
 a2.spines[["top", "right"]].set_visible(False)
 fig2 = fig_html(f2)
 
 # (3) corr_x vs corr_y scatter, one point per subject
 f3, a3 = plt.subplots(figsize=(4.8, 4.6))
-a3.scatter(corr_x, corr_y, c=n_good, cmap="viridis", s=34,
-           edgecolor="k", linewidth=0.3, vmin=0, vmax=4)
+a3.scatter(
+    corr_x, corr_y, c=n_good, cmap="viridis", s=34, edgecolor="k", linewidth=0.3, vmin=0, vmax=4
+)
 lim = [0.0, 0.8]
 a3.plot(lim, lim, color="#9e9e9e", ls=":", lw=1, label="y = x")
 a3.axvline(0.5, color=RED, ls="--", lw=0.8)
 a3.axhline(0.5, color=RED, ls="--", lw=0.8)
-a3.set_xlim(lim); a3.set_ylim(lim)
+a3.set_xlim(lim)
+a3.set_ylim(lim)
 a3.set_xlabel("corr_x (horizontal)")
 a3.set_ylabel("corr_y (vertical)")
 a3.set_title(f"Normative agreement per subject\nmedian corr_x={med_cx:.2f} > corr_y={med_cy:.2f}")
@@ -103,7 +126,7 @@ fig3 = fig_html(f3)
 
 
 # ---------- sortable table ----------
-def fmt(v, nd):
+def fmt(v, n_dash_runs):
     if v is None:
         return ""
     try:
@@ -111,7 +134,7 @@ def fmt(v, nd):
             return ""
     except Exception:
         pass
-    return f"{v:.{nd}f}"
+    return f"{v:.{n_dash_runs}f}"
 
 
 def tier_of(g, u):
@@ -129,8 +152,7 @@ def corr_cls(v):
 
 
 # sort by n_good desc (stable, then mean_eyefrac desc)
-order = sub.with_row_index().sort(
-    ["n_good", "mean_eyefrac"], descending=[True, True])
+order = sub.with_row_index().sort(["n_good", "mean_eyefrac"], descending=[True, True])
 
 rows_html = []
 for r in order.iter_rows(named=True):
@@ -141,14 +163,15 @@ for r in order.iter_rows(named=True):
     if s in links:
         lk = " ".join(
             f'<a href="{html.escape(p)}" target="_blank">{m} eyeball dashboard</a>'
-            for m, p in links[s])
-        ned = len(links[s])
+            for m, p in links[s]
+        )
+        n_dash = len(links[s])
     else:
         lk = '<span class="muted">–</span>'
-        ned = 0
+        n_dash = 0
 
-    def td(val, nd, cls=""):
-        txt = fmt(val, nd)
+    def td(val, n_dash_runs, cls=""):
+        txt = fmt(val, n_dash_runs)
         sortv = "-1e9" if txt == "" else txt
         c = f' class="{cls}"' if cls else ""
         return f'<td{c} data-sort="{sortv}">{txt}</td>'
@@ -163,15 +186,25 @@ for r in order.iter_rows(named=True):
         td(r["corr_y"], 2, corr_cls(r["corr_y"])),
         td(r["flicker"], 2),
         td(r["valid"], 2),
-        f'<td class="links" data-sort="{ned}">{lk}</td>',
+        f'<td class="links" data-sort="{n_dash}">{lk}</td>',
     ]
     rows_html.append("<tr>" + "".join(cells) + "</tr>")
 
-headers = ["subject", "n_runs", "mean_eyefrac", "n_good", "n_usable",
-           "corr_x", "corr_y", "flicker", "valid", "eyeball dashboards"]
+headers = [
+    "subject",
+    "n_runs",
+    "mean_eyefrac",
+    "n_good",
+    "n_usable",
+    "corr_x",
+    "corr_y",
+    "flicker",
+    "valid",
+    "eyeball dashboards",
+]
 head_html = "".join(
-    f'<th onclick="sortTable({i})">{h} <span class="ar"></span></th>'
-    for i, h in enumerate(headers))
+    f'<th onclick="sortTable({i})">{h} <span class="ar"></span></th>' for i, h in enumerate(headers)
+)
 
 # ---------- assemble ----------
 page = f"""<!doctype html>
@@ -216,8 +249,8 @@ usable-with-care (0 good but ≥1 usable), or unusable; the GOOD gate is corr≥
 
 <div class="figs">{fig1}{fig2}{fig3}</div>
 
-<p><b>Takeaway.</b> Only <b>{n_with_good}/{n_subj}</b> subjects ({100*n_with_good/n_subj:.0f}%)
-clear the GOOD gate on ≥1 run, and just <b>{int((n_good==4).sum())}</b> are good on all 4.
+<p><b>Takeaway.</b> Only <b>{n_with_good}/{n_subj}</b> subjects ({100 * n_with_good / n_subj:.0f}%)
+clear the GOOD gate on ≥1 run, and just <b>{int((n_good == 4).sum())}</b> are good on all 4.
 Vertical is the binding constraint (median corr_y {med_cy:.2f} &lt; corr_x {med_cx:.2f}), so a
 relaxed y-threshold would be the single biggest lever on pool size. Sort the table by any column;
 open the linked eyeball dashboards to spot-check the {n_eyeball_subj} flagged subjects.</p>
@@ -248,10 +281,11 @@ function sortTable(c){{
 </script>
 </body></html>"""
 
-with open(OUT, "w") as fh:
-    fh.write(page)
+OUT.write_text(page)
 
-print("WROTE", OUT, os.path.getsize(OUT), "bytes")
-print(f"subjects={n_subj} runs={n_run} with_good={n_with_good} "
-      f"eyeball_subj={n_eyeball_subj} eyeball_runs={n_eyeball_runs} "
-      f"med_cx={med_cx:.2f} med_cy={med_cy:.2f}")
+print("WROTE", OUT, OUT.stat().st_size, "bytes")
+print(
+    f"subjects={n_subj} runs={n_run} with_good={n_with_good} "
+    f"eyeball_subj={n_eyeball_subj} eyeball_runs={n_eyeball_runs} "
+    f"med_cx={med_cx:.2f} med_cy={med_cy:.2f}"
+)

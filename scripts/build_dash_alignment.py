@@ -5,12 +5,18 @@ Picks the highest corr_to_normative_y GOOD MOVIE2 subject, runs the HCP
 eye-tracking pipeline to a 1 Hz TR grid, loads the offline normative C-bar,
 and shows that the cross-cohort lag-correlation peaks at lag 0.
 """
+
 from __future__ import annotations
-import io, base64, html, traceback
+
+import base64
+import html
+import io
+import traceback
 from pathlib import Path
 
-import matplotlib
-matplotlib.use("Agg")
+import matplotlib as mpl
+
+mpl.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
@@ -18,26 +24,31 @@ import polars as pl
 from hcpet.config import load_project_config
 from hcpet.eyelink import process_run
 
-OUT = Path("/net/sys/pvsst000/data/FGB-CognitivePsychology-Knapen/tkn219/"
-           "projects/hcp_movie_eyetracking/results/dashboard/dash_alignment.html")
+OUT = Path(
+    "/net/sys/pvsst000/data/FGB-CognitivePsychology-Knapen/tkn219/"
+    "projects/hcp_movie_eyetracking/results/dashboard/dash_alignment.html"
+)
 MOVIE = "MOVIE2"
 N_TR = 918
-LAGS = np.arange(-40, 41)        # TR shifts to scan
-N_OVERLAY = 300                  # content TRs for the time-series overlay
+LAGS = np.arange(-40, 41)  # TR shifts to scan
+N_OVERLAY = 300  # content TRs for the time-series overlay
 
 
 def fig_html(fig) -> str:
     b = io.BytesIO()
     fig.savefig(b, format="png", dpi=110, bbox_inches="tight")
     plt.close(fig)
-    return ('<img style="max-width:100%" src="data:image/png;base64,'
-            + base64.b64encode(b.getvalue()).decode() + '"/>')
+    return (
+        '<img style="max-width:100%" src="data:image/png;base64,'
+        + base64.b64encode(b.getvalue()).decode()
+        + '"/>'
+    )
 
 
 def lag_corr(a: np.ndarray, b: np.ndarray, lag: int) -> float:
     """Pearson r between a (HCP) shifted by `lag` TR and b (C-bar). NaN-dropped."""
     if lag >= 0:
-        x, y = a[lag:], b[:len(b) - lag] if lag else b
+        x, y = a[lag:], b[: len(b) - lag] if lag else b
     else:
         x, y = a[:lag], b[-lag:]
     m = np.isfinite(x) & np.isfinite(y)
@@ -52,18 +63,26 @@ def main() -> None:
     error_note = ""
 
     # --- pick subject: highest corr_to_normative_y among GOOD MOVIE2 runs -----
-    usab = pl.read_csv(cfg.paths.usability_table if hasattr(cfg.paths, "usability_table")
-                       else "data/generated/usability_table.tsv",
-                       separator="\t", infer_schema_length=2000)
-    pick = (usab.filter((pl.col("movie") == MOVIE) & (pl.col("tier") == "good"))
-                .sort("corr_to_normative_y", descending=True))
+    usab = pl.read_csv(
+        cfg.paths.usability_table
+        if hasattr(cfg.paths, "usability_table")
+        else "data/generated/usability_table.tsv",
+        separator="\t",
+        infer_schema_length=2000,
+    )
+    pick = usab.filter((pl.col("movie") == MOVIE) & (pl.col("tier") == "good")).sort(
+        "corr_to_normative_y", descending=True
+    )
     subj = str(pick["subject"][0])
     corr_y_tbl = float(pick["corr_to_normative_y"][0])
     corr_x_tbl = float(pick["corr_to_normative_x"][0])
 
-    asc = (Path(cfg.paths.hcp_raw_root) / subj /
-           "unprocessed/7T/tfMRI_MOVIE2_PA/LINKED_DATA/EYETRACKER" /
-           f"{subj}_7T_MOV2_eyetrack.asc")
+    asc = (
+        Path(cfg.paths.hcp_raw_root)
+        / subj
+        / "unprocessed/7T/tfMRI_MOVIE2_PA/LINKED_DATA/EYETRACKER"
+        / f"{subj}_7T_MOV2_eyetrack.asc"
+    )
 
     cbar = pl.read_parquet(f"data/generated/cbar/{MOVIE}.parquet").sort("tr")
     cx = cbar["gaze_x_dva"].to_numpy()
@@ -78,7 +97,7 @@ def main() -> None:
         hy = grid["gaze_y_dva"].to_numpy()
         clock_ok = bool(aligned.clock_ok)
         valid_frac = float(clean.valid_fraction)
-    except Exception:  # noqa: BLE001
+    except Exception:
         error_note = traceback.format_exc()
 
     # ---- header ------------------------------------------------------------
@@ -94,14 +113,18 @@ def main() -> None:
         f"Validation run: <b>{MOVIE}</b>, GOOD subject <b>{subj}</b> "
         f"(table corr_to_C&#772;: x={corr_x_tbl:.2f}, y={corr_y_tbl:.2f}). "
         "<b>Decision it informs:</b> confirm the content-marker onset is the right "
-        "t=0 for every run, so HCP gaze and C&#772; can be compared TR-by-TR.</p>")
+        "t=0 for every run, so HCP gaze and C&#772; can be compared TR-by-TR.</p>"
+    )
 
     if hx is None:
-        parts.append("<p style='color:#b00'><b>Parsing failed</b> &mdash; "
-                     "the HCP run could not be processed; lag analysis omitted. "
-                     "Traceback below.</p>")
-        parts.append("<pre style='font-size:11px;white-space:pre-wrap'>"
-                     + html.escape(error_note) + "</pre>")
+        parts.append(
+            "<p style='color:#b00'><b>Parsing failed</b> &mdash; "
+            "the HCP run could not be processed; lag analysis omitted. "
+            "Traceback below.</p>"
+        )
+        parts.append(
+            "<pre style='font-size:11px;white-space:pre-wrap'>" + html.escape(error_note) + "</pre>"
+        )
     else:
         # ---- (1) lag-correlation curves -----------------------------------
         rx = np.array([lag_corr(hx, cx, L) for L in LAGS])
@@ -127,15 +150,15 @@ def main() -> None:
             f"<p>Peak: <b>x at lag {peak_x:+d}&nbsp;TR</b> (r={np.nanmax(rx):.3f}), "
             f"<b>y at lag {peak_y:+d}&nbsp;TR</b> (r={np.nanmax(ry):.3f}). "
             f"At lag&nbsp;0: r<sub>x</sub>={r0x:.3f}, r<sub>y</sub>={r0y:.3f}. "
-            f"Clock OK={clock_ok}, valid_fraction={valid_frac:.2f}.</p>")
+            f"Clock OK={clock_ok}, valid_fraction={valid_frac:.2f}.</p>"
+        )
 
         # ---- (2) time-series overlay (first ~300 content TRs) -------------
         n = min(N_OVERLAY, len(hx), len(cx))
         t = np.arange(n)
         fig2, ax2 = plt.subplots(figsize=(9, 3.6))
         ax2.plot(t, cx[:n], color="#444", lw=1.6, label="C̄ gaze_x (normative)")
-        ax2.plot(t, hx[:n], color="#1f77b4", lw=1.2, alpha=0.85,
-                 label=f"HCP gaze_x (subj {subj})")
+        ax2.plot(t, hx[:n], color="#1f77b4", lw=1.2, alpha=0.85, label=f"HCP gaze_x (subj {subj})")
         ax2.set_xlabel("content TR (1 Hz)")
         ax2.set_ylabel("gaze x (dva)")
         ax2.set_title(f"Horizontal gaze overlay, first {n} TR — lag 0, no shift applied")
@@ -143,9 +166,12 @@ def main() -> None:
         ax2.grid(alpha=0.3)
         parts.append(fig_html(fig2))
 
-        peak0 = (peak_x == 0 and peak_y == 0)
-        verdict = ("Both axes peak at <b>lag 0 TR</b>" if peak0 else
-                   f"x peaks at {peak_x:+d}, y at {peak_y:+d} TR")
+        peak0 = peak_x == 0 and peak_y == 0
+        verdict = (
+            "Both axes peak at <b>lag 0 TR</b>"
+            if peak0
+            else f"x peaks at {peak_x:+d}, y at {peak_y:+d} TR"
+        )
         parts.append(
             "<p><b>Takeaway.</b> "
             f"{verdict}: the in-scanner HCP run and the offline C&#772; are aligned "
@@ -154,26 +180,29 @@ def main() -> None:
             "t=0 for this run. The overlay shows the two horizontal-gaze traces "
             "tracking the same stimulus-driven events TR-for-TR. This validates "
             "comparing HCP gaze to C&#772; (and computing corr_to_normative) "
-            "directly, without per-run re-timing.</p>")
+            "directly, without per-run re-timing.</p>"
+        )
 
     if error_note and hx is not None:
         parts.append("<pre style='font-size:11px'>" + html.escape(error_note) + "</pre>")
 
-    doc = ("<!doctype html><html><head><meta charset='utf-8'>"
-           "<title>Cross-cohort alignment</title>"
-           "<style>body{font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;"
-           "max-width:980px;margin:30px auto;padding:0 18px;color:#222;line-height:1.5}"
-           "code{background:#f3f3f3;padding:1px 4px;border-radius:3px}"
-           "h1{font-size:22px}</style></head><body>"
-           + "".join(parts) + "</body></html>")
+    doc = (
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        "<title>Cross-cohort alignment</title>"
+        "<style>body{font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;"
+        "max-width:980px;margin:30px auto;padding:0 18px;color:#222;line-height:1.5}"
+        "code{background:#f3f3f3;padding:1px 4px;border-radius:3px}"
+        "h1{font-size:22px}</style></head><body>" + "".join(parts) + "</body></html>"
+    )
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(doc, encoding="utf-8")
     sz = OUT.stat().st_size
     print(f"WROTE {OUT} ({sz} bytes)")
     if hx is not None:
-        print(f"SUMMARY subj={subj} peak_x={peak_x:+d} peak_y={peak_y:+d} "
-              f"r0x={r0x:.3f} r0y={r0y:.3f}")
+        print(
+            f"SUMMARY subj={subj} peak_x={peak_x:+d} peak_y={peak_y:+d} r0x={r0x:.3f} r0y={r0y:.3f}"
+        )
 
 
 if __name__ == "__main__":

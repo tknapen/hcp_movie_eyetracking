@@ -1,23 +1,27 @@
 #!/usr/bin/env python
+# ruff: noqa: RUF001  (the page text uses typographic minus, times and dashes)
 """Build the USABILITY + FLICKER dashboard (dash_tiers.html).
 
 Informs decision #2 (flicker cleaning aggressiveness) + the A+ pool.
 Self-contained HTML; every figure embedded inline as base64 PNG.
 """
+
 from __future__ import annotations
 
 import base64
 import io
 from pathlib import Path
 
-import matplotlib
+import matplotlib as mpl
 
-matplotlib.use("Agg")
+mpl.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 
-ROOT = Path("/net/sys/pvsst000/data/FGB-CognitivePsychology-Knapen/tkn219/projects/hcp_movie_eyetracking")
+ROOT = Path(
+    "/net/sys/pvsst000/data/FGB-CognitivePsychology-Knapen/tkn219/projects/hcp_movie_eyetracking"
+)
 OUT = ROOT / "results" / "dashboard" / "dash_tiers.html"
 
 TIER_COLORS = {"good": "#2a9d4a", "usable_with_care": "#e8a317", "unusable": "#c0392b"}
@@ -83,15 +87,17 @@ drop_all = 100 * (s1 - s3) / s1
 # ---------------------------------------------------------------- FIG 1 funnel
 fig1, (ax, axb) = plt.subplots(1, 2, figsize=(11, 4.4), gridspec_kw={"width_ratios": [1.5, 1]})
 stages = [
-    f"eyefrac≥70%\n(gate-0)",
+    "eyefrac≥70%\n(gate-0)",
     "basic gates\nvalid≥0.70, on-scr≥0.85,\ninterp≤0.30, clock OK",
     "GOOD tier\n(+corr≥0.50 x&y)",
 ]
 vals = [s1, s2, s3]
 cols = ["#5b8db8", "#e8a317", "#2a9d4a"]
 bars = ax.bar(stages, vals, color=cols, edgecolor="black", width=0.62)
-for b, v in zip(bars, vals):
-    ax.text(b.get_x() + b.get_width() / 2, v + 6, str(v), ha="center", va="bottom", fontweight="bold")
+for b, v in zip(bars, vals, strict=True):
+    ax.text(
+        b.get_x() + b.get_width() / 2, v + 6, str(v), ha="center", va="bottom", fontweight="bold"
+    )
 ax.annotate(
     f"–{drop12:.0f}%\n(flicker-driven)",
     xy=(0.5, (s1 + s2) / 2),
@@ -116,15 +122,20 @@ ax.set_title(f"Attrition funnel  ({n_total} runs → {s3} GOOD,  –{drop_all:.0
 ax.tick_params(axis="x", labelsize=8)
 
 # right panel: flicker shrinks valid_fraction (median pre vs post, gate-0 runs)
-axb.bar(["pre-flicker", "post-flicker"], [med_valid_pre, med_valid_post],
-        color=["#9fbfd8", "#c0392b"], edgecolor="black", width=0.55)
+axb.bar(
+    ["pre-flicker", "post-flicker"],
+    [med_valid_pre, med_valid_post],
+    color=["#9fbfd8", "#c0392b"],
+    edgecolor="black",
+    width=0.55,
+)
 for i, v in enumerate([med_valid_pre, med_valid_post]):
     axb.text(i, v + 0.015, f"{v:.2f}", ha="center", va="bottom", fontweight="bold")
 axb.axhline(0.70, ls="--", color="black", lw=1)
 axb.text(1.45, 0.71, "valid≥0.70 gate", ha="right", va="bottom", fontsize=8)
 axb.set_ylim(0, 1.0)
 axb.set_ylabel("median valid_fraction")
-axb.set_title(f"Flicker cleaning removes\nmedian {med_flicker*100:.0f}% of samples")
+axb.set_title(f"Flicker cleaning removes\nmedian {med_flicker * 100:.0f}% of samples")
 fig1_html = fig_html(fig1)
 
 # ---------------------------------------------------------------- FIG 2 flicker hist
@@ -133,14 +144,23 @@ ff = m["flicker_fraction"].drop_nulls().to_numpy()
 ff = ff[~np.isnan(ff)]
 ax2.hist(ff, bins=40, color="#5b8db8", edgecolor="white")
 ax2.axvline(med_flicker, color="#c0392b", lw=2, label=f"median {med_flicker:.2f}")
-ax2.axvline(0.20, color="black", ls="--", lw=1, label=f"flicker>0.20 ({frac_flick_gt20*100:.0f}% of runs)")
+ax2.axvline(
+    0.20, color="black", ls="--", lw=1, label=f"flicker>0.20 ({frac_flick_gt20 * 100:.0f}% of runs)"
+)
 ax2.set_xlabel("flicker_fraction (samples flagged as flicker & removed)")
 ax2.set_ylabel("# runs")
 ax2.set_title("Distribution of flicker removal across 650 runs")
 ax2.legend()
-ax2.text(0.98, 0.78, "vertical axis cleaned 0.6× stricter\nthan horizontal",
-         transform=ax2.transAxes, ha="right", va="top", fontsize=8,
-         bbox=dict(boxstyle="round", fc="#fff3cd", ec="#e8a317"))
+ax2.text(
+    0.98,
+    0.78,
+    "vertical axis cleaned 0.6× stricter\nthan horizontal",
+    transform=ax2.transAxes,
+    ha="right",
+    va="top",
+    fontsize=8,
+    bbox={"boxstyle": "round", "fc": "#fff3cd", "ec": "#e8a317"},
+)
 fig2_html = fig_html(fig2)
 
 # ---------------------------------------------------------------- FIG 3 scatter
@@ -152,8 +172,15 @@ tiers = ms["tier"].to_list()
 corr = float(np.corrcoef(vf, fr)[0, 1])
 for t in TIER_ORDER:
     sel = np.array([x == t for x in tiers])
-    ax3.scatter(fr[sel], vf[sel], s=14, alpha=0.6, color=TIER_COLORS[t],
-                label=f"{t} (n={int(sel.sum())})", edgecolors="none")
+    ax3.scatter(
+        fr[sel],
+        vf[sel],
+        s=14,
+        alpha=0.6,
+        color=TIER_COLORS[t],
+        label=f"{t} (n={int(sel.sum())})",
+        edgecolors="none",
+    )
 ax3.axhline(0.70, ls="--", color="black", lw=1)
 ax3.text(0.96, 0.71, "valid≥0.70 gate", ha="right", va="bottom", fontsize=8)
 ax3.set_xlabel("flicker_fraction")
@@ -174,7 +201,7 @@ x = np.arange(len(movies))
 w = 0.26
 for i, t in enumerate(TIER_ORDER):
     ax4.bar(x + (i - 1) * w, counts[t], w, color=TIER_COLORS[t], edgecolor="black", label=t)
-    for xi, c in zip(x + (i - 1) * w, counts[t]):
+    for xi, c in zip(x + (i - 1) * w, counts[t], strict=True):
         ax4.text(xi, c + 1, str(c), ha="center", va="bottom", fontsize=7)
 ax4.set_xticks(x)
 ax4.set_xticklabels(movies)
@@ -206,7 +233,7 @@ lost and how much of that loss is caused by flicker removal — the lever you ca
 
 <div class="key"><b>Headline:</b> {s1} runs clear gate-0, but only <b>{s2}</b> pass basic QA
 (&minus;{drop12:.0f}%) and <b>{s3}</b> reach GOOD. Flicker cleaning strips a median
-<b>{med_flicker*100:.0f}%</b> of samples (mean {mean_flicker*100:.0f}%), dragging median
+<b>{med_flicker * 100:.0f}%</b> of samples (mean {mean_flicker * 100:.0f}%), dragging median
 <code>valid_fraction</code> from <b>{med_valid_pre:.2f}</b> down to <b>{med_valid_post:.2f}</b> —
 that single step is what knocks the bulk of runs below the <code>valid&ge;0.70</code> gate.</div>
 
@@ -220,15 +247,15 @@ a direct measure of decision&nbsp;#2's cost and the headroom if thresholds are r
 
 <h2>2. How much flicker is removed per run</h2>
 <div class="fig">{fig2_html}</div>
-<p>{frac_flick_gt20*100:.0f}% of runs lose &gt;20% of samples to flicker; the distribution is
+<p>{frac_flick_gt20 * 100:.0f}% of runs lose &gt;20% of samples to flicker; the distribution is
 heavy-tailed up to ~0.97. Because the vertical axis is cleaned 0.6&times; stricter, vertical drives
 most of this removal — the same axis that limits the GOOD correlation gate (decision&nbsp;#4).</p>
 
 <h2>3. valid_fraction vs flicker_fraction, colored by tier</h2>
 <div class="fig">{fig3_html}</div>
 <p>valid and flicker are anti-correlated (r&nbsp;=&nbsp;{corr:.2f}): GOOD runs cluster at low
-flicker (median {float(u.filter(pl.col('tier')=='good')['flicker_fraction'].median()):.2f}) and
-high valid (median {float(u.filter(pl.col('tier')=='good')['valid_fraction'].median()):.2f}), while
+flicker (median {float(u.filter(pl.col("tier") == "good")["flicker_fraction"].median()):.2f}) and
+high valid (median {float(u.filter(pl.col("tier") == "good")["valid_fraction"].median()):.2f}), while
 unusable runs spread along high flicker / low valid. Runs sitting just under the dashed
 <code>valid=0.70</code> line at moderate flicker are the ones a gentler threshold would recover.</p>
 
@@ -238,7 +265,7 @@ unusable runs spread along high flicker / low valid. Runs sitting just under the
 and MOVIE4 contributes most of the <i>usable_with_care</i> (y-limited) cases.</p>
 
 <p class="key"><b>Takeaway:</b> Flicker cleaning, not gaze quality per se, is the gatekeeper:
-it removes a median {med_flicker*100:.0f}% of samples and is responsible for ~{lost_to_flicker}
+it removes a median {med_flicker * 100:.0f}% of samples and is responsible for ~{lost_to_flicker}
 runs failing the <code>valid&ge;0.70</code> gate. The current 50&deg;/s &middot; 0.5 &middot; 0.6&times;
 settings look aggressive — relaxing them (especially the 0.6&times; vertical penalty) is the
 highest-leverage way to grow the GOOD/A+ pool beyond the present {s3} runs.</p>
@@ -249,5 +276,7 @@ OUT.parent.mkdir(parents=True, exist_ok=True)
 OUT.write_text(html)
 sz = OUT.stat().st_size
 print(f"WROTE {OUT}  ({sz} bytes)")
-print(f"funnel {s1}->{s2}->{s3}; flicker median {med_flicker:.2f}; lost_to_flicker {lost_to_flicker}")
+print(
+    f"funnel {s1}->{s2}->{s3}; flicker median {med_flicker:.2f}; lost_to_flicker {lost_to_flicker}"
+)
 assert OUT.exists() and sz > 2048, "output missing or too small"

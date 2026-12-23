@@ -32,21 +32,34 @@ def main() -> int:
         base = f"{subj}_7T_{RUN_DIR}"
         # GOOD roles: build the EyeLink label (training target / accuracy reference)
         if role in ("train", "heldout_good"):
-            asc = root / subj / "unprocessed" / "7T" / RUN_DIR / "LINKED_DATA" / "EYETRACKER" / f"{subj}_7T_{MOV}_eyetrack.asc"
+            asc = (
+                root
+                / subj
+                / "unprocessed"
+                / "7T"
+                / RUN_DIR
+                / "LINKED_DATA"
+                / "EYETRACKER"
+                / f"{subj}_7T_{MOV}_eyetrack.asc"
+            )
             cleaned = clean(parse_and_align(asc, n_tr_expected=N_TR))
             np.save(PROD / f"{subj}_MOVIE2.labels.npy", gaze_to_label_tensor(cleaned.trace, N_TR))
             cleaned.trace.write_parquet(PROD / f"{subj}_MOVIE2.trace.parquet")
         # reuse an existing mask if we already computed it, else queue the EPI
         mask = PROD / f"mask_{base}.p"
         if not mask.exists():
-            found = next((d / f"mask_{base}.p" for d in REUSE_DIRS if (d / f"mask_{base}.p").is_file()), None)
+            found = next(
+                (d / f"mask_{base}.p" for d in REUSE_DIRS if (d / f"mask_{base}.p").is_file()), None
+            )
             if found:
                 mask.symlink_to(found.resolve())
             else:
                 todo.append(str(root / subj / "unprocessed" / "7T" / RUN_DIR / f"{base}.nii.gz"))
         print(f"  {subj} [{role}]  mask={'yes' if mask.exists() else 'TODO'}", flush=True)
     (PROD / "epis_todo.txt").write_text("\n".join(todo) + ("\n" if todo else ""))
-    print(f"\nmasks reused: {cohort.height - len(todo)} | EPIs to preprocess: {len(todo)} -> {PROD / 'epis_todo.txt'}")
+    print(
+        f"\nmasks reused: {cohort.height - len(todo)} | EPIs to preprocess: {len(todo)} -> {PROD / 'epis_todo.txt'}"
+    )
     return 0
 
 

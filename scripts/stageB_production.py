@@ -82,7 +82,9 @@ def main() -> int:
         np.save(PRED / f"euc_{s}.npy", np.nanmedian(euc, axis=1))  # (n_TR,) confidence
         print(f"  predicted {s}: {pred.shape[0]} TR", flush=True)
     print(f"\nheld-out GOOD predicted: {len(ho_ok)}  | salvage predicted: {len(sv_ok)}", flush=True)
-    print("-> run scripts/stageB_validate.py (analysis env) to score vs the offline C-bar", flush=True)
+    print(
+        "-> run scripts/stageB_validate.py (analysis env) to score vs the offline C-bar", flush=True
+    )
     return 0
 
 
